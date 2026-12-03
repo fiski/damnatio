@@ -47,7 +47,7 @@ const TOOL_HINTS = {
   ellipse: 'Drag to make an ellipse. That is a fancy word for a squished circle. Hold Shift for a real circle. Alt cuts a hole. Delete makes it go away.',
   erase: 'This is the eraser. It erases. That is what erasers do.',
   grad: 'Drag across the picture. Where you start, every pixel gets pushed up or down by Shift. Where you let go, nothing happens. In between it fades, like a sunset. Drag the dots to change it, or the middle to move it. Shift key keeps it straight.',
-  radial: 'Drag out from the middle, like a ripple in a puddle. Inside the circle every pixel gets pushed up or down by Shift. Outside, nothing. Fade says how soft the edge is. Drag the middle to move it, or the ring to make it bigger.',
+  radial: 'Drag out from the middle, like a ripple in a puddle. Inside the circle every pixel gets pushed up or down by Shift. Outside, nothing. Fade says how soft the edge is. Drag the middle to move it, or the ring to make it bigger. Invert turns it inside out, like a sock.',
 };
 
 let W, H;
@@ -90,7 +90,7 @@ let recording = false;
 
 // Keyframes: snapshots of the settings below, played in a loop.
 const KEY_NUM = ['lo', 'hi', 'angle', 'curl', 'scale', 'edge', 'length', 'amp', 'waves', 'wnoise', 'speed', 'split', 'gamt', 'gx1', 'gy1', 'gx2', 'gy2', 'ramt', 'rx1', 'ry1', 'rx2', 'ry2', 'rfeather'];   // eased between keys
-const KEY_SET = ['mode', 'reverse', 'path', 'breaks', 'seed', 'sortBy', 'spanDir'];       // switch halfway
+const KEY_SET = ['mode', 'reverse', 'path', 'breaks', 'seed', 'sortBy', 'spanDir', 'rinvert'];       // switch halfway
 const MAX_KEYS = 16;
 const KEY_STORE = 'pixel-sorter-keys';
 let keyframes = [], curKey = -1;
@@ -112,6 +112,7 @@ const state = {
   grad: false, gamt: 80,                             // gradient on, and how far it shifts keys at its start
   gx1: 500, gy1: 200, gx2: 500, gy2: 600,            // gradient start (full shift) and end (none), in thousandths of the image
   rgrad: false, ramt: 80, rfeather: 50,              // radial gradient on, its shift, and how much of it fades (percent)
+  rinvert: false,                                    // radial shifts outside the circle instead of inside
   rx1: 500, ry1: 500, rx2: 700, ry2: 500,            // radial centre and a point on its outer ring, in thousandths
 };
 
@@ -749,8 +750,15 @@ function drawGrad(ctx, px, kind) {
   if (kind === 'radial') {
     const r = Math.hypot(g.x2 - g.x1, g.y2 - g.y1), inner = r * (1 - state[f.feather] / 100);
     const ring = (rad, w, dash, color) => { ctx.beginPath(); ctx.arc(g.x1, g.y1, Math.max(0, rad), 0, Math.PI * 2); under(w, dash, color); };
-    ring(r, hot('ring') ? 2.5 : 1.5, [6, 4], AREA.light);
-    if (inner > 0.5) ring(inner, 2, [], AREA.color);
+    // the solid ring marks where the whole Shift starts, the dashed one where it runs out
+    const inv = kind === 'radial' && state.rinvert;
+    if (inv) {
+      if (inner > 0.5) ring(inner, 1.5, [6, 4], AREA.light);
+      ring(r, hot('ring') ? 3 : 2, [], AREA.color);
+    } else {
+      ring(r, hot('ring') ? 2.5 : 1.5, [6, 4], AREA.light);
+      if (inner > 0.5) ring(inner, 2, [], AREA.color);
+    }
     ctx.beginPath(); ctx.moveTo(g.x1, g.y1); ctx.lineTo(g.x2, g.y2); under(1, [2, 4], AREA.faint);
     dot(g.x1, g.y1, hot('move') ? 6 : 5, AREA.color);
     dot(g.x2, g.y2, hot('p2') ? 6 : 5, AREA.light);
@@ -771,7 +779,7 @@ function drawGrad(ctx, px, kind) {
     lx = g.x1; ly = g.y1;
   }
   ctx.setLineDash([]);
-  const label = signed(state[f.amt]);
+  const label = signed(state[f.amt]) + (kind === 'radial' && state.rinvert ? ' outside' : '');
   ctx.font = `600 ${12 * px}px system-ui, sans-serif`;
   ctx.textBaseline = 'middle';
   ctx.lineWidth = 3 * px; ctx.strokeStyle = 'rgba(13, 10, 8, .8)';
@@ -865,12 +873,13 @@ function fitShape(s, o, ob, nb) {
 // the whole Shift applies, past the end nothing does.
 // Radial is a circle around point 1 reaching out to point 2: the whole Shift inside its
 // inner ring, none outside its outer ring, fading in between. Fade sets how far in the
-// inner ring sits (0 is a hard edge, 100 fades all the way from the centre).
+// inner ring sits (0 is a hard edge, 100 fades all the way from the centre). Inverted, it
+// turns inside out: the whole Shift outside its outer ring and none inside its inner ring.
 // Points are kept in thousandths of the image, so they survive a new picture.
 
 const GRADS = {
   grad: { on: 'grad', amt: 'gamt', x1: 'gx1', y1: 'gy1', x2: 'gx2', y2: 'gy2' },
-  radial: { on: 'rgrad', amt: 'ramt', x1: 'rx1', y1: 'ry1', x2: 'rx2', y2: 'ry2', feather: 'rfeather' },
+  radial: { on: 'rgrad', amt: 'ramt', x1: 'rx1', y1: 'ry1', x2: 'rx2', y2: 'ry2', feather: 'rfeather', invert: 'rinvert' },
 };
 const GRAD_FIELDS = Object.values(GRADS).flatMap(f => Object.values(f));
 const isGradTool = t => Object.hasOwn(GRADS, t);
@@ -977,6 +986,9 @@ function ensureShift() {
   if (rad) {
     const g = gradPx('radial'), r = Math.hypot(g.x2 - g.x1, g.y2 - g.y1);
     const inner = r * (1 - state.rfeather / 100), amt = state.ramt, span = r - inner;
+    // inverted: Shift everywhere, then take the circle's own shift back out of it
+    const sign = state.rinvert ? -1 : 1;
+    if (state.rinvert) for (let i = 0; i < shift.length; i++) shift[i] += amt;
     const x0 = Math.max(0, Math.floor(g.x1 - r)), x1 = Math.min(W - 1, Math.ceil(g.x1 + r));
     const y0 = Math.max(0, Math.floor(g.y1 - r)), y1 = Math.min(H - 1, Math.ceil(g.y1 + r));
     for (let y = y0; y <= y1; y++) {
@@ -984,7 +996,7 @@ function ensureShift() {
       for (let x = x0, i = y * W + x0; x <= x1; x++, i++) {
         const d = Math.hypot(x - g.x1, dy);
         if (d >= r) continue;
-        shift[i] += d <= inner ? amt : Math.round(amt * (r - d) / span);
+        shift[i] += sign * (d <= inner ? amt : Math.round(amt * (r - d) / span));
       }
     }
   }
@@ -1811,6 +1823,7 @@ function bindUI() {
   ['gamt', 'ramt', 'rfeather'].forEach(id => $(id).addEventListener('input', e => { state[id] = +e.target.value; overlayDirty = true; syncUI(); }));
   $('gradRemove').addEventListener('click', () => removeGrad('grad'));
   $('radRemove').addEventListener('click', () => removeGrad('radial'));
+  $('rinvert').addEventListener('change', e => { snapshot(); state.rinvert = e.target.checked; overlayDirty = true; syncUI(); });
 
   $('lo').addEventListener('input', e => setBand(+e.target.value, state.hi));
   $('hi').addEventListener('input', e => setBand(state.lo, +e.target.value));
@@ -1821,7 +1834,7 @@ function bindUI() {
   $('keyDelete').addEventListener('click', deleteKey);
   $('step').addEventListener('input', e => setStep(+e.target.value / 10));
   // Capture phase: pause before the control's own handler changes the setting.
-  const keyed = '[data-mode], [data-dir], [data-path], [data-breaks], [data-rev], [data-spandir], .reseed, #sortBy, #split, #angle, #curl, #scale, #edge, #length, #amp, #waves, #wnoise, #speed, #gamt, #ramt, #rfeather';
+  const keyed = '[data-mode], [data-dir], [data-path], [data-breaks], [data-rev], [data-spandir], .reseed, #sortBy, #split, #angle, #curl, #scale, #edge, #length, #amp, #waves, #wnoise, #speed, #gamt, #ramt, #rfeather, #rinvert';
   ['click', 'input'].forEach(ev => document.addEventListener(ev, e => { if (e.target.closest?.(keyed)) holdKeys(); }, true));
 
   $('brush').addEventListener('input', e => setBrush(+e.target.value));
@@ -1997,6 +2010,7 @@ function syncUI() {
   $('gamt').value = state.gamt; $('gamtOut').textContent = signed(state.gamt);
   $('ramt').value = state.ramt; $('ramtOut').textContent = signed(state.ramt);
   $('rfeather').value = state.rfeather; $('rfeatherOut').textContent = state.rfeather;
+  $('rinvert').checked = state.rinvert;
   $('gradRemove').disabled = !state.grad;
   $('radRemove').disabled = !state.rgrad;
   $('toolHint').textContent = TOOL_HINTS[state.tool];
@@ -2024,6 +2038,6 @@ function updateReadout() {
     `decay <b>${Math.round(decayLevel() * 100)}%</b>${destroying ? ', destroying' : ''}<br>` +
     `breaks <b>${state.breaks === 'none' ? 'none' : state.breaks === 'edges' ? 'at edges' : 'random'}</b>, lines <b>${paths ? paths.starts.length - 1 : 0}</b><br>` +
     `keys <b>${keyframes.length || 'none'}</b>${keyframes.length >= 2 ? `, ${state.step.toFixed(1)}s each` : ''}<br>` +
-    `areas <b>${maskCount ? share.toFixed(1) + '%' : 'none, whole image'}</b>, gradients <b>${[state.grad && 'linear ' + signed(state.gamt), state.rgrad && 'radial ' + signed(state.ramt)].filter(Boolean).join(', ') || 'none'}</b><br>` +
+    `areas <b>${maskCount ? share.toFixed(1) + '%' : 'none, whole image'}</b>, gradients <b>${[state.grad && 'linear ' + signed(state.gamt), state.rgrad && 'radial ' + signed(state.ramt) + (state.rinvert ? ' outside' : '')].filter(Boolean).join(', ') || 'none'}</b><br>` +
     `sort <b>${lastSortMs.toFixed(1)} ms</b> per frame`;
 }
