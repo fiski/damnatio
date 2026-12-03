@@ -17,6 +17,10 @@
 //
 // Keyframes snapshot most settings. With two or more, playback eases from key to key
 // in a loop instead of the sine drift: numbers glide, switches flip halfway between keys.
+//
+// Spans can be ordered by a different key than the one that picks them (Order by),
+// flipped per span (alternate or random), and each colour channel can sort along
+// its own angle (Split). An area can carry its own angle, overriding the global one.
 
 const MAX_W = 1000, MAX_H = 800;      // downscale big images to keep it realtime
 const MODES = ['brightness', 'hue', 'saturation', 'red', 'green', 'blue'];
@@ -45,7 +49,11 @@ let origPx;         // Uint32Array: the image as loaded, for compare and reset
 let baked = 0;      // how many passes have been baked into srcPx
 let paths = null;   // pixel indices along each sort line at the current angle
 let outPx;          // Uint32Array: working buffer for the sorted frame
-let keys;           // Uint8Array: sort key (0-255) per pixel
+let keys;           // Uint8Array: sort key (0-255) per pixel; picks which pixels join a span
+let okeys;          // Uint8Array: order key per pixel; spans are sorted by it (same array as keys unless Order by differs)
+let pathCache = new Map();   // path key -> lines, for every angle in use (split channels, area angles)
+let chanPx;         // Uint32Array: one channel's sort while splitting
+let groups = [{ angle: null, gate: null }];   // sort groups: pixels that share an angle (null = global)
 let imageVersion = 0;
 let lastSignature = '';
 let lastSortMs = 0;
@@ -70,8 +78,8 @@ let cam = null, camReady = false, camTime = -1, camTimer = 0;
 let recording = false;
 
 // Keyframes: snapshots of the settings below, played in a loop.
-const KEY_NUM = ['lo', 'hi', 'angle', 'curl', 'scale', 'edge', 'length', 'amp', 'waves', 'wnoise', 'speed'];   // eased between keys
-const KEY_SET = ['mode', 'reverse', 'path', 'breaks', 'seed'];             // switch halfway
+const KEY_NUM = ['lo', 'hi', 'angle', 'curl', 'scale', 'edge', 'length', 'amp', 'waves', 'wnoise', 'speed', 'split'];   // eased between keys
+const KEY_SET = ['mode', 'reverse', 'path', 'breaks', 'seed', 'sortBy', 'spanDir'];       // switch halfway
 const MAX_KEYS = 16;
 const KEY_STORE = 'pixel-sorter-keys';
 let keyframes = [], curKey = -1;
@@ -81,6 +89,7 @@ let repenting = false, healT = 0, healTarget = null;   // Repentance: heal back 
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const state = {
   angle: 90, reverse: false, mode: 0,
+  sortBy: -1, spanDir: 'same', split: 0,           // order key (-1 = same as mode), per span flips, channel split in degrees
   paused: !!reducedMotion, auto: true, showOriginal: false,
   t: 0, lo: 60, hi: 160,
   path: 'straight', curl: 40, scale: 160, seed: 1,
@@ -332,8 +341,19 @@ function loadFile(file) {
 }
 
 function computeKeys() {
-  const p = srcImg.pixels, mode = MODES[state.mode];
-  if (!keys || keys.length !== W * H) keys = new Uint8Array(W * H);
+  const N = W * H;
+  if (!keys || keys.length !== N) keys = new Uint8Array(N);
+  fillKeys(keys, MODES[state.mode]);
+  if (state.sortBy < 0 || state.sortBy === state.mode) okeys = keys;
+  else {
+    if (!okeys || okeys === keys || okeys.length !== N) okeys = new Uint8Array(N);
+    fillKeys(okeys, MODES[state.sortBy]);
+  }
+  lastSignature = '';
+}
+
+function fillKeys(keys, mode) {
+  const p = srcImg.pixels;
   for (let i = 0, j = 0; i < keys.length; i++, j += 4) {
     const r = p[j], g = p[j + 1], b = p[j + 2];
     if (mode === 'brightness') {
@@ -359,7 +379,6 @@ function computeKeys() {
       }
     }
   }
-  lastSignature = '';
 }
 
 // ---------- areas (mask) ----------
@@ -378,7 +397,7 @@ function initMask() {
   overlay.width = W; overlay.height = H;
   overlayImg = overlayCtx.createImageData(W, H);
   mask = new Uint8Array(W * H);
-  gate = null; maskCount = 0;
+  gate = null; maskCount = 0; groups = [{ angle: null, gate: null }];
   shapes = []; undoStack = []; drag = null; selected = null; hoverHit = null;
   maskDirty = true;
 }
@@ -439,9 +458,37 @@ function rebuildGate() {
     const inv = state.invert ? 1 : 0;
     for (let i = 0; i < mask.length; i++) gate[i] = mask[i] ^ inv;
   }
+  buildGroups();
   buildOverlayBase();
   maskVersion++;
   overlayDirty = true;
+}
+
+// Split the sorting region by angle. Areas with their own angle take the pixels they
+// cover; where areas overlap the topmost one wins, and an area without its own angle
+// hands its pixels back to the global angle. Inverted areas sort outside, so they
+// ignore area angles.
+function buildGroups() {
+  const first = shapes.findIndex(s => !s.sub && s.angle != null);
+  if (!gate || state.invert || first < 0) { groups = [{ angle: null, gate }]; return; }
+  const N = W * H, label = new Int16Array(N).fill(-1), angles = [];
+  maskCtx.save();
+  maskCtx.fillStyle = maskCtx.strokeStyle = '#000';
+  maskCtx.lineCap = maskCtx.lineJoin = 'round';
+  for (let k = first; k < shapes.length; k++) {
+    const s = shapes[k];
+    if (s.sub) continue;
+    maskCtx.clearRect(0, 0, W, H);
+    paintShape(maskCtx, s);
+    const d = maskCtx.getImageData(0, 0, W, H).data;
+    let g = -1;
+    if (s.angle != null) { g = angles.indexOf(s.angle); if (g < 0) g = angles.push(s.angle) - 1; }
+    for (let i = 0, j = 3; i < N; i++, j += 4) if (d[j] >= 128) label[i] = g;
+  }
+  maskCtx.restore();
+  const gates = [null, ...angles].map(() => new Uint8Array(N)), used = gates.map(() => false);
+  for (let i = 0; i < N; i++) if (gate[i]) { const g = label[i] + 1; gates[g][i] = 1; used[g] = true; }
+  groups = [null, ...angles].map((angle, g) => ({ angle, gate: gates[g] })).filter((_, g) => used[g]);
 }
 
 // Overlay: a faint tint over the region that sorts, plus a solid outline on area edges.
@@ -626,6 +673,16 @@ function renderOverlay() {
       ctx.strokeRect(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1);
     }
     ctx.setLineDash([]);
+    // areas with their own angle show it as a short line through their middle
+    for (const s of shapes) {
+      if (s.sub || s.angle == null) continue;
+      const b = bbox(s), cx = (b.x1 + b.x2) / 2, cy = (b.y1 + b.y2) / 2, a = s.angle * Math.PI / 180, l = 14 * px;
+      const dx = Math.cos(a) * l, dy = Math.sin(a) * l;
+      ctx.lineWidth = 4 * px; ctx.strokeStyle = 'rgba(13, 10, 8, .7)';
+      ctx.beginPath(); ctx.moveTo(cx - dx, cy - dy); ctx.lineTo(cx + dx, cy + dy); ctx.stroke();
+      ctx.lineWidth = 2 * px; ctx.strokeStyle = s === selected ? AREA.color : AREA.light;
+      ctx.stroke();
+    }
     if (selected) {
       const r = 4 * px;
       for (const h of handlesOf(selected)) {
@@ -652,6 +709,27 @@ function renderOverlay() {
     ctx.lineWidth = 1.5 * px; ctx.strokeStyle = state.tool === 'erase' ? AREA.light : AREA.color; ctx.stroke();
   }
   ctx.restore();
+  syncAreaUI();
+}
+
+// The selected area's own angle, shown while it can be edited.
+function syncAreaUI() {
+  const s = selected && !selected.sub && editTool() && !state.invert ? selected : null;
+  $('areaRow').hidden = !s;
+  if (!s) return;
+  const own = s.angle != null, a = own ? s.angle : state.angle;
+  $('areaOwn').checked = own;
+  $('areaAngle').disabled = !own;
+  $('areaAngle').value = a; $('areaAngleOut').textContent = a + '°';
+}
+
+let areaAngleEdit = false;   // one undo step per slider drag
+function setAreaAngle(a) {
+  if (!selected) return;
+  if (!areaAngleEdit) { snapshot(); areaAngleEdit = true; }
+  selected.angle = a == null ? undefined : ((Math.round(a) % 180) + 180) % 180;
+  if (a == null) delete selected.angle;
+  maskDirty = true; overlayDirty = true;
 }
 
 // Undo snapshots the whole shape list; shapes are small (points and boxes).
@@ -775,20 +853,21 @@ function endGesture() {
 // ---------- sorting ----------
 
 // Counting sort of one span of a line: keys are 0-255 so this is O(n), fast enough for realtime.
-// `P` holds pixel indices in line order; the span is P[from..to).
-function sortSpan(P, from, to) {
+// `P` holds pixel indices in line order; the span is P[from..to). Sorted by the order key.
+function sortSpan(dst, P, from, to, rev) {
   if (to - from < 2) return;
+  const K = okeys;
   counts.fill(0);
-  for (let i = from; i < to; i++) counts[keys[P[i]]]++;
+  for (let i = from; i < to; i++) counts[K[P[i]]]++;
   let acc = 0;
-  if (state.reverse) {
+  if (rev) {
     for (let k = 255; k >= 0; k--) { const c = counts[k]; counts[k] = acc; acc += c; }
   } else {
     for (let k = 0; k < 256; k++) { const c = counts[k]; counts[k] = acc; acc += c; }
   }
   for (let i = from; i < to; i++) {
     const idx = P[i];
-    outPx[P[from + counts[keys[idx]]++]] = srcPx[idx];
+    dst[P[from + counts[K[idx]]++]] = srcPx[idx];
   }
 }
 
@@ -824,18 +903,18 @@ function buildPaths(angle, key, wave = false) {
     starts.push(from);
   }
   starts.push(n);
-  paths = { key, idx, starts: Int32Array.from(starts) };
+  return { key, idx, starts: Int32Array.from(starts) };
 }
 
 // Curved lines that follow a p5 noise() flow field turned by up to `curl` around the angle.
 // Each line is traced from an unvisited pixel: first back upstream as far as it can go,
 // then forward along the flow, claiming pixels until it leaves the image or runs into
 // a claimed one. Every pixel ends up on exactly one line, like the straight version.
-function buildFlowPaths(key) {
+function buildFlowPaths(angle, key) {
   const N = W * H, G = 4;                            // field sampled every G pixels, interpolated between
   const gw = Math.ceil(W / G) + 1, gh = Math.ceil(H / G) + 1;
   const fx = new Float32Array(gw * gh), fy = new Float32Array(gw * gh);
-  const base = state.angle * Math.PI / 180, swirl = (state.curl / 100) * 4 * Math.PI, sc = 1 / state.scale;
+  const base = angle * Math.PI / 180, swirl = (state.curl / 100) * 4 * Math.PI, sc = 1 / state.scale;
   noiseSeed(state.seed);
   noiseDetail(3, 0.5);
   for (let j = 0, k = 0; j < gh; j++) {
@@ -893,7 +972,7 @@ function buildFlowPaths(key) {
     }
   }
   starts.push(n);
-  paths = { key, idx, starts: Int32Array.from(starts) };
+  return { key, idx, starts: Int32Array.from(starts) };
 }
 
 // Sideways offset in pixels at each step along a line, after the squiggle in
@@ -912,16 +991,21 @@ function waveOffsets(len) {
   return out;
 }
 
-const pathKey = () =>
-  state.path === 'flow' ? `${W}x${H}@${state.angle}~${state.curl},${state.scale},${state.seed}` :
-  state.path === 'wave' ? `${W}x${H}@${state.angle}w${state.amp},${state.waves},${state.wnoise},${state.seed},${state.phase.toFixed(2)}` :
-  `${W}x${H}@${state.angle}`;
+const pathKey = angle =>
+  state.path === 'flow' ? `${W}x${H}@${angle}~${state.curl},${state.scale},${state.seed}` :
+  state.path === 'wave' ? `${W}x${H}@${angle}w${state.amp},${state.waves},${state.wnoise},${state.seed},${state.phase.toFixed(2)}` :
+  `${W}x${H}@${angle}`;
 
-function ensurePaths() {
-  const key = pathKey();
-  if (paths && paths.key === key) return;
-  if (state.path === 'flow') buildFlowPaths(key);
-  else buildPaths(state.angle, key, state.path === 'wave');
+// Lines at an angle, built once and kept while that angle stays in use.
+function getPaths(angle) {
+  angle = ((Math.round(angle) % 180) + 180) % 180;
+  const key = pathKey(angle);
+  let p = pathCache.get(key);
+  if (!p) {
+    p = state.path === 'flow' ? buildFlowPaths(angle, key) : buildPaths(angle, key, state.path === 'wave');
+    pathCache.set(key, p);
+  }
+  return p;
 }
 
 // Sobel edge strength of the source brightness, 0 to 255.
@@ -968,23 +1052,51 @@ function ensureBreaks() {
   }
 }
 
-function pixelSort(lo, hi) {
-  outPx.set(srcPx);
-  ensurePaths();
-  ensureBreaks();
-  const g = gate, B = brk, P = paths.idx, starts = paths.starts;
+// Sort every span along the lines `pth` into `dst`, only where gate `g` allows (null: anywhere).
+// Each span runs low to high or high to low, flipped per span when Each span asks for it:
+// Alternate flips every other span (offset per line, so it weaves); Random flips by a hash
+// of the line and the span's rough position, so it stays put while the band drifts.
+function sortLines(dst, pth, g, lo, hi) {
+  const B = brk, P = pth.idx, starts = pth.starts, rev0 = state.reverse, dir = state.spanDir;
+  const seed = Math.imul(state.seed, 0x9e3779b1);
   const inSpan = idx => { const k = keys[idx]; return k >= lo && k <= hi && (!g || g[idx] === 1); };
   for (let l = 0; l < starts.length - 1; l++) {
-    const end = starts[l + 1];
-    let i = starts[l];
+    const s0 = starts[l], end = starts[l + 1];
+    let i = s0, n = 0;
     while (i < end) {
       if (!inSpan(P[i])) { i++; continue; }
       let j = i + 1;
       while (j < end && inSpan(P[j]) && !(B && B[P[j]])) j++;
-      sortSpan(P, i, j);
+      let rev = rev0;
+      if (dir === 'alternate') rev = rev0 !== (((l + n) & 1) === 1);
+      else if (dir === 'random') rev = rev0 !== ((Math.imul(Math.imul(l, 0x85ebca6b) ^ ((i - s0) >> 5) ^ seed, 0xc2b2ae35) >>> 15 & 1) === 1);
+      sortSpan(dst, P, i, j, rev);
+      n++;
       i = j;
     }
   }
+}
+
+function pixelSort(lo, hi) {
+  outPx.set(srcPx);
+  paths = getPaths(state.angle);
+  ensureBreaks();
+  const used = new Set([paths.key]);
+  const at = a => { const p = getPaths(a); used.add(p.key); return p; };
+  if (!state.split) {
+    for (const g of groups) sortLines(outPx, at(g.angle ?? state.angle), g.gate, lo, hi);
+  } else {
+    // each channel sorts on its own: red turned one way, green at the angle, blue the other way
+    if (!chanPx || chanPx.length !== outPx.length) chanPx = new Uint32Array(outPx.length);
+    const offs = [-state.split, 0, state.split];
+    for (let c = 0; c < 3; c++) {
+      chanPx.set(srcPx);
+      for (const g of groups) sortLines(chanPx, at((g.angle ?? state.angle) + offs[c]), g.gate, lo, hi);
+      const m = 0xff << (8 * c), keep = ~m;
+      for (let i = 0; i < outPx.length; i++) outPx[i] = (outPx[i] & keep) | (chanPx[i] & m);
+    }
+  }
+  for (const k of pathCache.keys()) if (!used.has(k)) pathCache.delete(k);
 }
 
 // ---------- passes and export ----------
@@ -1292,6 +1404,7 @@ function draw() {
   const sig = [
     state.lo, state.hi, state.angle, state.reverse, state.mode, state.showOriginal, imageVersion, maskVersion,
     state.path, state.curl, state.scale, state.seed, state.breaks, state.edge, state.length,
+    state.sortBy, state.spanDir, state.split,
     state.path === 'wave' ? [state.amp, state.waves, state.wnoise, state.phase.toFixed(2)] : '',
   ].join();
   if (sig === lastSignature && !recording) return;   // saveGif clears the canvas, so always draw while recording
@@ -1316,13 +1429,13 @@ const gifSeconds = () => (state.auto && keyframes.length >= 2 ? keyframes.length
 
 // Set the state between key a (e = 0) and key b (e = 1). The angle takes the short way round.
 function blendKeys(a, b, e) {
-  const prevMode = state.mode;
+  const prevMode = state.mode, prevBy = state.sortBy;
   for (const k of KEY_NUM) state[k] = Math.round(a[k] + (b[k] - a[k]) * e);
   const d = ((b.angle - a.angle + 270) % 180) - 90;
   state.angle = ((Math.round(a.angle + d * e) % 180) + 180) % 180;
   const s = e < 0.5 ? a : b;
   for (const k of KEY_SET) state[k] = s[k];
-  if (state.mode !== prevMode && srcImg) computeKeys();
+  if ((state.mode !== prevMode || state.sortBy !== prevBy) && srcImg) computeKeys();
 }
 
 function playKeys() {
@@ -1358,7 +1471,9 @@ function loadKeys() {
   const valid = k => k && KEY_NUM.every(f => Number.isFinite(k[f])) &&
     Number.isInteger(k.mode) && k.mode >= 0 && k.mode < MODES.length &&
     typeof k.reverse === 'boolean' && ['straight', 'flow', 'wave'].includes(k.path) &&
-    ['none', 'edges', 'random'].includes(k.breaks) && Number.isFinite(k.seed);
+    ['none', 'edges', 'random'].includes(k.breaks) && Number.isFinite(k.seed) &&
+    Number.isInteger(k.sortBy) && k.sortBy >= -1 && k.sortBy < MODES.length &&
+    ['same', 'alternate', 'random'].includes(k.spanDir);
   keyframes = data.keys.filter(valid).slice(0, MAX_KEYS)
     .map(k => Object.fromEntries([...KEY_NUM, ...KEY_SET].map(f => [f, k[f]])));
   if (Number.isFinite(data.step)) state.step = Math.max(0.5, Math.min(8, data.step));
@@ -1474,6 +1589,12 @@ function bindUI() {
   document.querySelectorAll('.reseed').forEach(b => b.addEventListener('click', reseed));
   document.querySelectorAll('[data-rev]').forEach(b => b.addEventListener('click', () => { state.reverse = b.dataset.rev === '1'; syncUI(); }));
   document.querySelectorAll('[data-tool]').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
+  document.querySelectorAll('[data-spandir]').forEach(b => b.addEventListener('click', () => { state.spanDir = b.dataset.spandir; syncUI(); }));
+  $('sortBy').addEventListener('change', e => setSortBy(+e.target.value));
+  $('split').addEventListener('input', e => { state.split = +e.target.value; syncUI(); });
+  $('areaOwn').addEventListener('change', e => { setAreaAngle(e.target.checked ? state.angle : null); areaAngleEdit = false; });
+  $('areaAngle').addEventListener('input', e => setAreaAngle(+e.target.value));
+  $('areaAngle').addEventListener('change', () => { areaAngleEdit = false; });
 
   $('lo').addEventListener('input', e => setBand(+e.target.value, state.hi));
   $('hi').addEventListener('input', e => setBand(state.lo, +e.target.value));
@@ -1484,11 +1605,11 @@ function bindUI() {
   $('keyDelete').addEventListener('click', deleteKey);
   $('step').addEventListener('input', e => setStep(+e.target.value / 10));
   // Capture phase: pause before the control's own handler changes the setting.
-  const keyed = '[data-mode], [data-dir], [data-path], [data-breaks], [data-rev], .reseed, #angle, #curl, #scale, #edge, #length, #amp, #waves, #wnoise, #speed';
+  const keyed = '[data-mode], [data-dir], [data-path], [data-breaks], [data-rev], [data-spandir], .reseed, #sortBy, #split, #angle, #curl, #scale, #edge, #length, #amp, #waves, #wnoise, #speed';
   ['click', 'input'].forEach(ev => document.addEventListener(ev, e => { if (e.target.closest?.(keyed)) holdKeys(); }, true));
 
   $('brush').addEventListener('input', e => setBrush(+e.target.value));
-  $('invert').addEventListener('change', e => { state.invert = e.target.checked; if (mask) rebuildGate(); });
+  $('invert').addEventListener('change', e => { state.invert = e.target.checked; if (mask) rebuildGate(); syncAreaUI(); });
   $('showMask').addEventListener('change', e => { state.showMask = e.target.checked; overlayDirty = true; });
   $('undo').addEventListener('click', undo);
   $('clear').addEventListener('click', clearAreas);
@@ -1549,7 +1670,7 @@ function bindUI() {
     if ((e.ctrlKey || e.metaKey) && key === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
     if ((e.ctrlKey || e.metaKey) && key === 's') { e.preventDefault(); downloadPNG(); return; }
     if (e.target.closest('input, button, select, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
-    if ('vfxn,.rm'.includes(key)) holdKeys();
+    if ('vfxn,.rmw'.includes(key)) holdKeys();
     switch (key) {
       case 'a': addKey(); break;
       case ' ': e.preventDefault(); togglePause(); break;
@@ -1563,6 +1684,7 @@ function bindUI() {
       case ',': setAngle(state.angle - 5); break;
       case '.': setAngle(state.angle + 5); break;
       case 'r': state.reverse = !state.reverse; syncUI(); break;
+      case 'w': state.spanDir = { same: 'alternate', alternate: 'random', random: 'same' }[state.spanDir]; syncUI(); break;
       case 'm': setMode((state.mode + 1) % MODES.length); break;
       case 'o': setShowOriginal(true); break;
       case 'd': setDestroying(!destroying); break;
@@ -1574,7 +1696,7 @@ function bindUI() {
       case 'delete': case 'backspace': if (editTool()) { e.preventDefault(); deleteSelected(); } break;
       case '[': setBrush(state.brush * 0.8); break;
       case ']': setBrush(state.brush * 1.25); break;
-      case 'i': state.invert = !state.invert; $('invert').checked = state.invert; if (mask) rebuildGate(); break;
+      case 'i': state.invert = !state.invert; $('invert').checked = state.invert; if (mask) rebuildGate(); syncAreaUI(); break;
     }
   });
   window.addEventListener('keyup', e => { if (e.key.toLowerCase() === 'o') setShowOriginal(false); });
@@ -1597,6 +1719,12 @@ function setMode(m) {
   syncUI();
 }
 
+function setSortBy(m) {
+  state.sortBy = m;
+  if (srcImg) computeKeys();
+  syncUI();
+}
+
 // New noise field for flow lines and new random span lengths.
 function reseed() {
   state.seed = 1 + Math.floor(Math.random() * 1e6);
@@ -1608,6 +1736,9 @@ function syncUI() {
   document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.mode === state.mode));
   document.querySelectorAll('[data-dir]').forEach(b => b.setAttribute('aria-pressed', state.angle === (b.dataset.dir === 'v' ? 90 : 0)));
   $('angle').value = state.angle; $('angleOut').textContent = state.angle + '°';
+  $('split').value = state.split; $('splitOut').textContent = state.split + '°';
+  $('sortBy').value = state.sortBy;
+  document.querySelectorAll('[data-spandir]').forEach(b => b.setAttribute('aria-pressed', b.dataset.spandir === state.spanDir));
   $('reset').disabled = !baked;
   $('destroy').classList.toggle('active', destroying);
   $('destroy').setAttribute('aria-pressed', destroying);
@@ -1642,6 +1773,7 @@ function syncUI() {
   updateCursor();
   renderKeys();
   syncBand();
+  if (mask) syncAreaUI();
 }
 
 function syncBand() {
@@ -1656,8 +1788,9 @@ function updateReadout() {
   const share = maskCount ? (state.invert ? W * H - maskCount : maskCount) / (W * H) * 100 : 100;
   $('readout').innerHTML =
     `image <b>${W} x ${H}</b><br>` +
-    `band <b>${state.lo} to ${state.hi}</b> ${MODES[state.mode]}<br>` +
-    `angle <b>${state.angle}°</b> ${state.path}, passes baked <b>${baked}</b><br>` +
+    `band <b>${state.lo} to ${state.hi}</b> ${MODES[state.mode]}${okeys !== keys ? `, ordered by ${MODES[state.sortBy]}` : ''}<br>` +
+    `angle <b>${state.angle}°</b> ${state.path}${state.split ? `, split ${state.split}°` : ''}, passes baked <b>${baked}</b><br>` +
+    `spans <b>${state.spanDir === 'same' ? 'all alike' : state.spanDir}</b>${groups.some(g => g.angle != null) ? `, area angles <b>${groups.filter(g => g.angle != null).length}</b>` : ''}<br>` +
     `decay <b>${Math.round(decayLevel() * 100)}%</b>${destroying ? ', destroying' : ''}<br>` +
     `breaks <b>${state.breaks === 'none' ? 'none' : state.breaks === 'edges' ? 'at edges' : 'random'}</b>, lines <b>${paths ? paths.starts.length - 1 : 0}</b><br>` +
     `keys <b>${keyframes.length || 'none'}</b>${keyframes.length >= 2 ? `, ${state.step.toFixed(1)}s each` : ''}<br>` +

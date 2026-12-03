@@ -116,6 +116,14 @@
   input[type="range"] { width: 100%; accent-color: var(--accent); margin: 0; }
   .check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
   .check input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
+  .pick { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 8px; }
+  .pick span { font-size: 12px; color: var(--muted); }
+  select {
+    font: 500 13px/1 var(--body); color: var(--fg); background: var(--bg); width: 100%;
+    border: 1px solid var(--line); border-radius: 3px; padding: 8px 6px; cursor: pointer;
+  }
+  select:hover { border-color: var(--muted); }
+  select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   .keys { display: flex; flex-wrap: wrap; gap: 4px; }
   .keys:empty { display: none; }
@@ -173,7 +181,7 @@
 
       <div class="group">
         <span class="label">Sort key</span>
-        <div class="tools" role="group" aria-label="Sort key">
+        <div class="tools" role="group" aria-label="Sort key" title="Which pixels join a span">
           <div class="tool-row">
             <button type="button" data-mode="0" aria-pressed="true">Brightness</button>
             <button type="button" data-mode="1" aria-pressed="false">Hue</button>
@@ -185,6 +193,17 @@
             <button type="button" data-mode="5" aria-pressed="false">Blue</button>
           </div>
         </div>
+        <label class="pick" title="What each span is sorted by, once the sort key has picked its pixels"><span>Order by</span>
+          <select id="sortBy">
+            <option value="-1">Same as sort key</option>
+            <option value="0">Brightness</option>
+            <option value="1">Hue</option>
+            <option value="2">Saturation</option>
+            <option value="3">Red</option>
+            <option value="4">Green</option>
+            <option value="5">Blue</option>
+          </select>
+        </label>
       </div>
 
       <div class="group">
@@ -194,6 +213,7 @@
           <button type="button" data-dir="h" aria-pressed="false">Rows</button>
         </div>
         <label class="slider"><span>Angle</span><input id="angle" type="range" min="0" max="179" value="90"><output id="angleOut">90°</output></label>
+        <label class="slider" title="Sort red and blue along angles turned this far either side of green"><span>Split</span><input id="split" type="range" min="0" max="45" value="0"><output id="splitOut">0°</output></label>
         <div class="seg" role="group" aria-label="Line shape">
           <button type="button" data-path="straight" aria-pressed="true">Straight</button>
           <button type="button" data-path="flow" aria-pressed="false">Flow</button>
@@ -214,6 +234,11 @@
         <div class="seg" role="group" aria-label="Order">
           <button type="button" data-rev="0" aria-pressed="true">Low to high</button>
           <button type="button" data-rev="1" aria-pressed="false">High to low</button>
+        </div>
+        <div class="seg" role="group" aria-label="Each span" title="Flip the order of some spans for a woven look">
+          <button type="button" data-spandir="same" aria-pressed="true">All alike</button>
+          <button type="button" data-spandir="alternate" aria-pressed="false">Alternate</button>
+          <button type="button" data-spandir="random" aria-pressed="false">Random</button>
         </div>
       </div>
 
@@ -270,6 +295,10 @@
         </div>
         <label class="slider" id="brushRow" hidden><span>Size</span><input id="brush" type="range" min="4" max="160" value="40"><output id="brushOut">40</output></label>
         <p class="hint" id="toolHint"></p>
+        <div class="group" id="areaRow" hidden>
+          <label class="check"><input id="areaOwn" type="checkbox"> Own angle for this area</label>
+          <label class="slider"><span>Angle</span><input id="areaAngle" type="range" min="0" max="179" value="90"><output id="areaAngleOut">90°</output></label>
+        </div>
         <label class="check"><input id="invert" type="checkbox"> Invert: sort outside the areas</label>
         <label class="check"><input id="showMask" type="checkbox" checked> Show areas</label>
         <div class="row">
@@ -308,7 +337,7 @@
       </div>
 
       <div class="readout" id="readout">Loading</div>
-      <p class="hint"><kbd>Space</kbd> pause, <kbd>V</kbd> columns or rows, <kbd>,</kbd> <kbd>.</kbd> angle, <kbd>F</kbd> line shape, <kbd>X</kbd> breaks, <kbd>N</kbd> new seed, <kbd>K</kbd> bake, <kbd>D</kbd> damnation, <kbd>P</kbd> repentance, <kbd>A</kbd> add key, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>G</kbd> GIF, <kbd>C</kbd> camera, <kbd>M</kbd> key, <kbd>R</kbd> order, hold <kbd>O</kbd> original, <kbd>B</kbd> brush, <kbd>L</kbd> lasso, <kbd>E</kbd> erase, <kbd>Del</kbd> remove shape, <kbd>Esc</kbd> deselect or band tool, <kbd>[</kbd> <kbd>]</kbd> brush size, <kbd>I</kbd> invert, <kbd>Ctrl Z</kbd> undo</p>
+      <p class="hint"><kbd>Space</kbd> pause, <kbd>V</kbd> columns or rows, <kbd>,</kbd> <kbd>.</kbd> angle, <kbd>F</kbd> line shape, <kbd>X</kbd> breaks, <kbd>N</kbd> new seed, <kbd>K</kbd> bake, <kbd>D</kbd> damnation, <kbd>P</kbd> repentance, <kbd>A</kbd> add key, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>G</kbd> GIF, <kbd>C</kbd> camera, <kbd>M</kbd> key, <kbd>R</kbd> order, <kbd>W</kbd> each span, hold <kbd>O</kbd> original, <kbd>B</kbd> brush, <kbd>L</kbd> lasso, <kbd>E</kbd> erase, <kbd>Del</kbd> remove shape, <kbd>Esc</kbd> deselect or band tool, <kbd>[</kbd> <kbd>]</kbd> brush size, <kbd>I</kbd> invert, <kbd>Ctrl Z</kbd> undo</p>
     </aside>
     </div>
   </div>
