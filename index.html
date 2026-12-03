@@ -16,6 +16,9 @@
     --danger: #e0614a;
     --danger-hover: #ea7560;
     --danger-active: #b8432f;
+    --gold: #d8b25e;
+    --gold-hover: #e6c47a;
+    --gold-active: #b38d3c;
     --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
     --display: var(--mono);
     --body: var(--mono);
@@ -87,6 +90,12 @@
   @keyframes sag { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(0.92, 1.14); } }
   #destroy:hover { background: var(--danger-hover); border-color: var(--danger-hover); }
   #destroy.active { background: var(--danger-active); border-color: var(--danger-active); }
+  #repent { width: 100%; user-select: none; -webkit-user-select: none; background: var(--gold); border-color: var(--gold); color: var(--accent-ink); font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 12px 10px; font-size: 15px; }
+  #repent img { display: block; pointer-events: none; }
+  #repent:hover { background: var(--gold-hover); border-color: var(--gold-hover); }
+  #repent.active { background: var(--gold-active); border-color: var(--gold-active); box-shadow: 0 0 calc(24px * var(--glow, .4)) rgba(230, 196, 122, var(--glow, .4)); }
+  #repent.active img { animation: rise 2.4s ease-in-out infinite; filter: drop-shadow(0 0 calc(8px * var(--glow, .4)) #fff3d0); }
+  @keyframes rise { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
 
   /* the band: a strip of the current sort key from 0 to 255, with the selected window cut out */
   .band { position: relative; height: 22px; border-radius: 2px; border: 1px solid var(--line); }
@@ -133,7 +142,7 @@
   .readout b { color: var(--fg); font-weight: 500; }
   kbd { font: 11px var(--mono); border: 1px solid var(--line); border-radius: 2px; padding: 0 4px; color: var(--fg); }
 
-  @media (prefers-reduced-motion: reduce) { button, .panel { transition: none; } #destroy.active img { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { button, .panel { transition: none; } #destroy.active img, #repent.active img { animation: none; } }
 </style>
 
 <!-- Destroy icon melt: noise pulls columns of the icon downward by uneven amounts; sketch.js animates it -->
@@ -279,8 +288,9 @@
       </div>
 
       <div class="group">
-        <span class="label">Destroy</span>
-        <button id="destroy" type="button" aria-pressed="false" title="Slowly glitch and melt the image until it is unrecognisable"><img src="destroy-icon.svg" alt="" width="36" height="36"><span id="destroyLabel">Start destroying</span></button>
+        <span class="label">Damnation and repentance</span>
+        <button id="destroy" type="button" aria-pressed="false" title="Slowly glitch and melt the image until it is unrecognisable"><img src="destroy-icon.svg" alt="" width="36" height="36"><span id="destroyLabel">Damnation</span></button>
+        <button id="repent" type="button" aria-pressed="false" title="Slowly heal the image back toward the original. Some scars stay."><img src="repentance.svg" alt="" width="36" height="36"><span id="repentLabel">Repentance</span></button>
         <label class="slider"><span>Rate</span><input id="rate" type="range" min="1" max="100" value="30"><output id="rateOut">30</output></label>
       </div>
 
@@ -298,7 +308,7 @@
       </div>
 
       <div class="readout" id="readout">Loading</div>
-      <p class="hint"><kbd>Space</kbd> pause, <kbd>V</kbd> columns or rows, <kbd>,</kbd> <kbd>.</kbd> angle, <kbd>F</kbd> line shape, <kbd>X</kbd> breaks, <kbd>N</kbd> new seed, <kbd>K</kbd> bake, <kbd>D</kbd> destroy, <kbd>A</kbd> add key, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>G</kbd> GIF, <kbd>C</kbd> camera, <kbd>M</kbd> key, <kbd>R</kbd> order, hold <kbd>O</kbd> original, <kbd>B</kbd> brush, <kbd>L</kbd> lasso, <kbd>E</kbd> erase, <kbd>Del</kbd> remove shape, <kbd>Esc</kbd> deselect or band tool, <kbd>[</kbd> <kbd>]</kbd> brush size, <kbd>I</kbd> invert, <kbd>Ctrl Z</kbd> undo</p>
+      <p class="hint"><kbd>Space</kbd> pause, <kbd>V</kbd> columns or rows, <kbd>,</kbd> <kbd>.</kbd> angle, <kbd>F</kbd> line shape, <kbd>X</kbd> breaks, <kbd>N</kbd> new seed, <kbd>K</kbd> bake, <kbd>D</kbd> damnation, <kbd>P</kbd> repentance, <kbd>A</kbd> add key, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>G</kbd> GIF, <kbd>C</kbd> camera, <kbd>M</kbd> key, <kbd>R</kbd> order, hold <kbd>O</kbd> original, <kbd>B</kbd> brush, <kbd>L</kbd> lasso, <kbd>E</kbd> erase, <kbd>Del</kbd> remove shape, <kbd>Esc</kbd> deselect or band tool, <kbd>[</kbd> <kbd>]</kbd> brush size, <kbd>I</kbd> invert, <kbd>Ctrl Z</kbd> undo</p>
     </aside>
     </div>
   </div>

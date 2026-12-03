@@ -76,6 +76,7 @@ const MAX_KEYS = 16;
 const KEY_STORE = 'pixel-sorter-keys';
 let keyframes = [], curKey = -1;
 let destroying = false, decayT = 0, hitAcc = 0;   // Destroy: automated decay baked into the source
+let repenting = false, healT = 0, healTarget = null;   // Repentance: heal back toward the original, scarred
 
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const state = {
@@ -87,7 +88,7 @@ const state = {
   breaks: 'none', edge: 50, length: 60,
   tool: 'band', brush: 40, invert: false, showMask: true,
   step: 2,                                           // seconds from one key to the next
-  rate: 30,                                          // Destroy speed; 30 is the base pace
+  rate: 30,                                          // Destroy and Repentance speed; 30 is the base pace
 };
 
 const $ = id => document.getElementById(id);
@@ -140,6 +141,7 @@ function adoptImage(img) {
   srcPx = new Uint32Array(img.pixels.slice().buffer);
   origPx = srcPx.slice();
   baked = 0; decayT = 0;
+  repenting = false; healTarget = null;
   outPx = new Uint32Array(W * H);
   srcImg = img;
   imageVersion++;
@@ -1115,13 +1117,96 @@ function meltIcon() {
 function setDestroying(on) {
   if (on && !srcPx) return;
   destroying = on;
-  if (on) stopCamera();                              // destroying works on a still image
+  if (on) { stopCamera(); repenting = false; }       // destroying works on a still image
   syncUI();
+}
+
+// ---------- repentance ----------
+// Repentance runs on its own once started, the opposite of Destroy: the image heals back
+// toward the original while bright pixels rise up the columns in short streaks. It never
+// fully heals: a share of the damage stays as a scar. The target is fixed when repentance
+// starts, so each round of destroying and repenting leaves its own faint mark.
+
+const SCAR = 0.2;                                    // share of the damage that never heals
+const healLevel = () => 1 - Math.exp(-healT / 6);   // 0 at the start, towards 1 when healed
+
+function setRepenting(on) {
+  if (on && !srcPx) return;
+  repenting = on;
+  if (on) {
+    stopCamera();
+    destroying = false;
+    healT = 0;
+    healTarget = new Uint32Array(W * H);
+    for (let i = 0; i < healTarget.length; i++) healTarget[i] = mixPx(origPx[i], srcPx[i], SCAR);
+  }
+  syncUI();
+}
+
+// Blend two packed RGBA pixels: e = 0 gives a, e = 1 gives b. Alpha stays opaque.
+function mixPx(a, b, e) {
+  let out = 0xff000000;
+  for (let sh = 0; sh < 24; sh += 8) {
+    const ca = (a >>> sh) & 255, cb = (b >>> sh) & 255;
+    out |= Math.round(ca + (cb - ca) * e) << sh;
+  }
+  return out >>> 0;
+}
+
+// Move pixel a toward b by share e. Per-frame shares are tiny, so the step is rounded at
+// random (dithered): on average it moves exactly e of the way and it never stalls.
+function stepPx(a, b, e) {
+  let out = 0xff000000;
+  for (let sh = 0; sh < 24; sh += 8) {
+    const ca = (a >>> sh) & 255, d = ((b >>> sh) & 255) - ca;
+    const m = Math.min(Math.abs(d), Math.floor(Math.abs(d) * e + Math.random()));
+    out |= (ca + Math.sign(d) * m) << sh;
+  }
+  return out >>> 0;
+}
+
+function repentStep(dt) {
+  dt *= state.rate / 30;
+  healT += dt;
+  decayT *= Math.exp(-dt / 6);                      // Destroy starts gentler again after repenting
+  const k = 1 - Math.exp(-dt / 6), g = gate, px = srcPx;
+  for (let i = 0; i < px.length; i++) {
+    if (g && g[i] !== 1) continue;
+    if (px[i] !== healTarget[i]) px[i] = stepPx(px[i], healTarget[i], k);
+  }
+  // Rising streaks: in a few columns, sort a stretch so the brightest pixels float to the top.
+  // They fade as the healing nears its end.
+  const lift = Math.round((1 - healLevel()) * 6 * Math.min(1, dt * 30));
+  for (let n = 0; n < lift; n++) {
+    const x0 = rnd(W), bw = 1 + rnd(Math.max(2, W >> 6));
+    const len = Math.round(H * (0.05 + 0.25 * Math.random())), y0 = rnd(H - len + 1);
+    for (let x = x0; x < Math.min(W, x0 + bw); x++) riseColumn(x, y0, y0 + len);
+  }
+  srcImg.pixels.set(new Uint8Array(px.buffer));
+  computeKeys();
+  imageVersion++;
+  if (!baked++) syncUI();
+  if (healLevel() > 0.995) { repenting = false; syncUI(); }
+}
+
+// Sort pixels y0..y1 of column x, brightest first, keeping drawn areas confined.
+function riseColumn(x, y0, y1) {
+  const idx = [];
+  for (let y = y0; y < y1; y++) { const i = y * W + x; if (!gate || gate[i] === 1) idx.push(i); }
+  const vals = idx.map(i => srcPx[i]).sort((a, b) => luma(b) - luma(a));
+  idx.forEach((i, j) => { srcPx[i] = vals[j]; });
+}
+const luma = p => (p & 255) * 299 + ((p >>> 8) & 255) * 587 + ((p >>> 16) & 255) * 114;
+
+// Lift the Repentance icon while repenting; it glows brighter as the healing goes on.
+function liftIcon() {
+  $('repent').style.setProperty('--glow', (0.4 + 0.6 * healLevel()).toFixed(2));
 }
 
 function resetImage() {
   if (!srcPx || !baked) return;
   decayT = 0;
+  repenting = false; healTarget = null;
   setSource(origPx);
   baked = 0;
 }
@@ -1200,6 +1285,8 @@ function draw() {
 
   if (destroying && !state.showOriginal) destroyStep(recording ? 1 / GIF_FPS : deltaTime / 1000);
   if (destroying) meltIcon();
+  if (repenting && !state.showOriginal) repentStep(recording ? 1 / GIF_FPS : deltaTime / 1000);
+  if (repenting) liftIcon();
 
   // Only re-sort when something that affects the output changed.
   const sig = [
@@ -1412,6 +1499,7 @@ function bindUI() {
   ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => cmp.addEventListener(ev, () => setShowOriginal(false)));
 
   $('destroy').addEventListener('click', () => setDestroying(!destroying));
+  $('repent').addEventListener('click', () => setRepenting(!repenting));
   $('rate').addEventListener('input', e => { state.rate = +e.target.value; syncUI(); });
 
   // Canvas drag: sets the band (x = low, y = high) or draws areas, depending on the tool
@@ -1478,6 +1566,7 @@ function bindUI() {
       case 'm': setMode((state.mode + 1) % MODES.length); break;
       case 'o': setShowOriginal(true); break;
       case 'd': setDestroying(!destroying); break;
+      case 'p': setRepenting(!repenting); break;
       case 'b': setTool('brush'); break;
       case 'l': setTool('lasso'); break;
       case 'e': setTool('erase'); break;
@@ -1522,7 +1611,10 @@ function syncUI() {
   $('reset').disabled = !baked;
   $('destroy').classList.toggle('active', destroying);
   $('destroy').setAttribute('aria-pressed', destroying);
-  $('destroyLabel').textContent = destroying ? 'Stop destroying' : 'Start destroying';
+  $('destroyLabel').textContent = destroying ? 'Stop damnation' : 'Damnation';
+  $('repent').classList.toggle('active', repenting);
+  $('repent').setAttribute('aria-pressed', repenting);
+  $('repentLabel').textContent = repenting ? 'Stop repentance' : 'Repentance';
   $('rate').value = state.rate; $('rateOut').textContent = state.rate;
   document.querySelectorAll('[data-path]').forEach(b => b.setAttribute('aria-pressed', b.dataset.path === state.path));
   $('flowRows').hidden = state.path !== 'flow';
