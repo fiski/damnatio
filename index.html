@@ -169,11 +169,19 @@
         <div class="seg" role="group" aria-label="Line shape">
           <button type="button" data-path="straight" aria-pressed="true">Straight</button>
           <button type="button" data-path="flow" aria-pressed="false">Flow</button>
+          <button type="button" data-path="wave" aria-pressed="false">Wave</button>
         </div>
         <div class="group" id="flowRows" hidden>
           <label class="slider"><span>Curl</span><input id="curl" type="range" min="0" max="100" value="40"><output id="curlOut">40</output></label>
           <label class="slider"><span>Scale</span><input id="scale" type="range" min="20" max="400" value="160"><output id="scaleOut">160</output></label>
           <button type="button" class="reseed">New flow field</button>
+        </div>
+        <div class="group" id="waveRows" hidden>
+          <label class="slider"><span>Bend</span><input id="amp" type="range" min="0" max="200" value="40"><output id="ampOut">40</output></label>
+          <label class="slider"><span>Waves</span><input id="waves" type="range" min="1" max="20" value="3"><output id="wavesOut">3</output></label>
+          <label class="slider"><span>Noise</span><input id="wnoise" type="range" min="0" max="100" value="20"><output id="wnoiseOut">20</output></label>
+          <label class="slider"><span>Drift</span><input id="speed" type="range" min="0" max="100" value="20"><output id="speedOut">20</output></label>
+          <button type="button" class="reseed">New noise</button>
         </div>
         <div class="seg" role="group" aria-label="Order">
           <button type="button" data-rev="0" aria-pressed="true">Low to high</button>
@@ -265,7 +273,7 @@
       </div>
 
       <div class="readout" id="readout">Loading</div>
-      <p class="hint"><kbd>Space</kbd> pause, <kbd>V</kbd> columns or rows, <kbd>,</kbd> <kbd>.</kbd> angle, <kbd>F</kbd> flow, <kbd>X</kbd> breaks, <kbd>N</kbd> new seed, <kbd>K</kbd> bake, <kbd>A</kbd> add key, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>G</kbd> GIF, <kbd>C</kbd> camera, <kbd>M</kbd> key, <kbd>R</kbd> order, hold <kbd>O</kbd> original, <kbd>B</kbd> brush, <kbd>L</kbd> lasso, <kbd>E</kbd> erase, <kbd>Del</kbd> remove shape, <kbd>Esc</kbd> deselect or band tool, <kbd>[</kbd> <kbd>]</kbd> brush size, <kbd>I</kbd> invert, <kbd>Ctrl Z</kbd> undo</p>
+      <p class="hint"><kbd>Space</kbd> pause, <kbd>V</kbd> columns or rows, <kbd>,</kbd> <kbd>.</kbd> angle, <kbd>F</kbd> line shape, <kbd>X</kbd> breaks, <kbd>N</kbd> new seed, <kbd>K</kbd> bake, <kbd>A</kbd> add key, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>G</kbd> GIF, <kbd>C</kbd> camera, <kbd>M</kbd> key, <kbd>R</kbd> order, hold <kbd>O</kbd> original, <kbd>B</kbd> brush, <kbd>L</kbd> lasso, <kbd>E</kbd> erase, <kbd>Del</kbd> remove shape, <kbd>Esc</kbd> deselect or band tool, <kbd>[</kbd> <kbd>]</kbd> brush size, <kbd>I</kbd> invert, <kbd>Ctrl Z</kbd> undo</p>
     </aside>
     </div>
   </div>

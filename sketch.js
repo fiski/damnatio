@@ -9,7 +9,9 @@
 // Drawn areas (brush, lasso, rectangle, ellipse) form a mask: when any area
 // exists, only pixels inside it (or outside it, when inverted) can join a span.
 //
-// Lines can also follow a p5 noise() flow field instead of running straight,
+// Lines can also follow a p5 noise() flow field instead of running straight, or
+// squiggle: a layered sine wave (plus noise) bends every line the same way, so the
+// lines stay parallel and still never overlap. The wave drifts while playing.
 // and spans can be broken up further at edges (Sobel) or at random lengths.
 // The source can be a live camera (p5 createCapture), and saveGif() records the drift.
 //
@@ -68,7 +70,7 @@ let cam = null, camReady = false, camTime = -1, camTimer = 0;
 let recording = false;
 
 // Keyframes: snapshots of the settings below, played in a loop.
-const KEY_NUM = ['lo', 'hi', 'angle', 'curl', 'scale', 'edge', 'length'];   // eased between keys
+const KEY_NUM = ['lo', 'hi', 'angle', 'curl', 'scale', 'edge', 'length', 'amp', 'waves', 'wnoise', 'speed'];   // eased between keys
 const KEY_SET = ['mode', 'reverse', 'path', 'breaks', 'seed'];             // switch halfway
 const MAX_KEYS = 16;
 const KEY_STORE = 'pixel-sorter-keys';
@@ -80,6 +82,7 @@ const state = {
   paused: !!reducedMotion, auto: true, showOriginal: false,
   t: 0, lo: 60, hi: 160,
   path: 'straight', curl: 40, scale: 160, seed: 1,
+  amp: 40, waves: 3, wnoise: 20, speed: 20, phase: 0,   // wave lines; phase drifts at speed while playing
   breaks: 'none', edge: 50, length: 60,
   tool: 'band', brush: 40, invert: false, showMask: true,
   step: 2,                                           // seconds from one key to the next
@@ -784,19 +787,21 @@ function sortSpan(P, from, to) {
   }
 }
 
-// Split the image into parallel straight lines at `angle` degrees (0 = rows left
-// to right, 90 = columns top to bottom). Each pixel lands on exactly one line:
-// along the dominant axis every step moves one pixel, and the other coordinate
-// is a rounded offset that is the same for every line, so lines never overlap.
-function buildPaths(angle, key) {
+// Split the image into parallel lines at `angle` degrees (0 = rows left to right,
+// 90 = columns top to bottom). Each pixel lands on exactly one line: along the
+// dominant axis every step moves one pixel, and the other coordinate is a rounded
+// offset that is the same for every line, so lines never overlap. With `wave` the
+// offset also follows waveOffset(), which bends the lines but keeps that property.
+function buildPaths(angle, key, wave = false) {
   const rad = angle * Math.PI / 180, c = Math.cos(rad), sn = Math.sin(rad);
   const horiz = Math.abs(c) >= Math.abs(sn);
   const len = horiz ? W : H, across = horiz ? H : W;
   const slope = horiz ? sn / c : c / sn;
   const off = new Int32Array(len);
+  const bend = wave ? waveOffsets(len) : null;
   let omin = 0, omax = 0;
   for (let t = 0; t < len; t++) {
-    off[t] = Math.round(t * slope);
+    off[t] = Math.round(t * slope + (bend ? bend[t] : 0));
     if (off[t] < omin) omin = off[t];
     if (off[t] > omax) omax = off[t];
   }
@@ -886,15 +891,32 @@ function buildFlowPaths(key) {
   paths = { key, idx, starts: Int32Array.from(starts) };
 }
 
-const pathKey = () => state.path === 'flow'
-  ? `${W}x${H}@${state.angle}~${state.curl},${state.scale},${state.seed}`
-  : `${W}x${H}@${state.angle}`;
+// Sideways offset in pixels at each step along a line, after the squiggle in
+// codepen.io/luis-lessrain/pen/raVvPPv: a main wave, a slower counter wave and a
+// fast curl, each drifting with the phase at its own rate, plus p5 noise().
+function waveOffsets(len) {
+  const out = new Float32Array(len), ph = state.phase;
+  const amp = state.amp, nz = state.wnoise / 100 * 2;
+  noiseSeed(state.seed);
+  for (let t = 0; t < len; t++) {
+    const u = t / len, a = 2 * Math.PI * state.waves * u;
+    let raw = 0.4 * (Math.sin(a + ph) + 0.5 * Math.cos(1.75 * a - 1.2 * ph)) + 0.2 * Math.sin(8 * a - 2 * ph);
+    if (nz) raw += nz * (noise(u * state.waves * 1.5, ph * 0.15) - 0.5);
+    out[t] = amp * raw;
+  }
+  return out;
+}
+
+const pathKey = () =>
+  state.path === 'flow' ? `${W}x${H}@${state.angle}~${state.curl},${state.scale},${state.seed}` :
+  state.path === 'wave' ? `${W}x${H}@${state.angle}w${state.amp},${state.waves},${state.wnoise},${state.seed},${state.phase.toFixed(2)}` :
+  `${W}x${H}@${state.angle}`;
 
 function ensurePaths() {
   const key = pathKey();
   if (paths && paths.key === key) return;
   if (state.path === 'flow') buildFlowPaths(key);
-  else buildPaths(state.angle, key);
+  else buildPaths(state.angle, key, state.path === 'wave');
 }
 
 // Sobel edge strength of the source brightness, 0 to 255.
@@ -1035,7 +1057,9 @@ function draw() {
   if (!srcPx) return;                                // image still loading
   if (cam && camReady) updateCamera();
   if (!state.paused && state.auto) {
-    state.t += recording ? 1 / GIF_FPS : deltaTime / 1000;
+    const dt = recording ? 1 / GIF_FPS : deltaTime / 1000;
+    state.t += dt;
+    state.phase += dt * state.speed / 20;            // speed 20 is one radian per second
     if (keyframes.length >= 2) playKeys();
     else {
       const t = state.t;
@@ -1051,6 +1075,7 @@ function draw() {
   const sig = [
     state.lo, state.hi, state.angle, state.reverse, state.mode, state.showOriginal, imageVersion, maskVersion,
     state.path, state.curl, state.scale, state.seed, state.breaks, state.edge, state.length,
+    state.path === 'wave' ? [state.amp, state.waves, state.wnoise, state.phase.toFixed(2)] : '',
   ].join();
   if (sig === lastSignature && !recording) return;   // saveGif clears the canvas, so always draw while recording
   lastSignature = sig;
@@ -1111,9 +1136,11 @@ function loadKeys() {
   let data;
   try { data = JSON.parse(localStorage.getItem(KEY_STORE)); } catch { return; }
   if (!data || !Array.isArray(data.keys)) return;
+  // Keys saved before a setting existed take its current default.
+  data.keys = data.keys.map(k => (k && typeof k === 'object' ? { ...keySnapshot(), ...k } : k));
   const valid = k => k && KEY_NUM.every(f => Number.isFinite(k[f])) &&
     Number.isInteger(k.mode) && k.mode >= 0 && k.mode < MODES.length &&
-    typeof k.reverse === 'boolean' && ['straight', 'flow'].includes(k.path) &&
+    typeof k.reverse === 'boolean' && ['straight', 'flow', 'wave'].includes(k.path) &&
     ['none', 'edges', 'random'].includes(k.breaks) && Number.isFinite(k.seed);
   keyframes = data.keys.filter(valid).slice(0, MAX_KEYS)
     .map(k => Object.fromEntries([...KEY_NUM, ...KEY_SET].map(f => [f, k[f]])));
@@ -1224,6 +1251,7 @@ function bindUI() {
   document.querySelectorAll('[data-breaks]').forEach(b => b.addEventListener('click', () => { state.breaks = b.dataset.breaks; syncUI(); }));
   $('curl').addEventListener('input', e => { state.curl = +e.target.value; syncUI(); });
   $('scale').addEventListener('input', e => { state.scale = +e.target.value; syncUI(); });
+  ['amp', 'waves', 'wnoise', 'speed'].forEach(id => $(id).addEventListener('input', e => { state[id] = +e.target.value; syncUI(); }));
   $('edge').addEventListener('input', e => { state.edge = +e.target.value; syncUI(); });
   $('length').addEventListener('input', e => { state.length = +e.target.value; syncUI(); });
   document.querySelectorAll('.reseed').forEach(b => b.addEventListener('click', reseed));
@@ -1239,7 +1267,7 @@ function bindUI() {
   $('keyDelete').addEventListener('click', deleteKey);
   $('step').addEventListener('input', e => setStep(+e.target.value / 10));
   // Capture phase: pause before the control's own handler changes the setting.
-  const keyed = '[data-mode], [data-dir], [data-path], [data-breaks], [data-rev], .reseed, #angle, #curl, #scale, #edge, #length';
+  const keyed = '[data-mode], [data-dir], [data-path], [data-breaks], [data-rev], .reseed, #angle, #curl, #scale, #edge, #length, #amp, #waves, #wnoise, #speed';
   ['click', 'input'].forEach(ev => document.addEventListener(ev, e => { if (e.target.closest?.(keyed)) holdKeys(); }, true));
 
   $('brush').addEventListener('input', e => setBrush(+e.target.value));
@@ -1305,7 +1333,7 @@ function bindUI() {
       case 'a': addKey(); break;
       case ' ': e.preventDefault(); togglePause(); break;
       case 'v': setAngle(state.angle === 90 ? 0 : 90); break;
-      case 'f': state.path = state.path === 'flow' ? 'straight' : 'flow'; syncUI(); break;
+      case 'f': state.path = { straight: 'flow', flow: 'wave', wave: 'straight' }[state.path]; syncUI(); break;
       case 'x': state.breaks = { none: 'edges', edges: 'random', random: 'none' }[state.breaks]; syncUI(); break;
       case 'n': reseed(); break;
       case 'c': cam ? stopCamera() : startCamera(); break;
@@ -1362,6 +1390,8 @@ function syncUI() {
   $('flowRows').hidden = state.path !== 'flow';
   $('curl').value = state.curl; $('curlOut').textContent = state.curl;
   $('scale').value = state.scale; $('scaleOut').textContent = state.scale;
+  $('waveRows').hidden = state.path !== 'wave';
+  for (const id of ['amp', 'waves', 'wnoise', 'speed']) { $(id).value = state[id]; $(id + 'Out').textContent = state[id]; }
   document.querySelectorAll('[data-breaks]').forEach(b => b.setAttribute('aria-pressed', b.dataset.breaks === state.breaks));
   $('edgeRow').hidden = state.breaks !== 'edges';
   $('lengthRow').hidden = state.breaks !== 'random';
@@ -1397,7 +1427,7 @@ function updateReadout() {
   $('readout').innerHTML =
     `image <b>${W} x ${H}</b><br>` +
     `band <b>${state.lo} to ${state.hi}</b> ${MODES[state.mode]}<br>` +
-    `angle <b>${state.angle}°</b> ${state.path === 'flow' ? 'flow' : 'straight'}, passes baked <b>${baked}</b><br>` +
+    `angle <b>${state.angle}°</b> ${state.path}, passes baked <b>${baked}</b><br>` +
     `breaks <b>${state.breaks === 'none' ? 'none' : state.breaks === 'edges' ? 'at edges' : 'random'}</b>, lines <b>${paths ? paths.starts.length - 1 : 0}</b><br>` +
     `keys <b>${keyframes.length || 'none'}</b>${keyframes.length >= 2 ? `, ${state.step.toFixed(1)}s each` : ''}<br>` +
     `areas <b>${maskCount ? share.toFixed(1) + '%' : 'none, whole image'}</b><br>` +
