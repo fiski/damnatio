@@ -24,7 +24,9 @@
 //
 // A gradient (like a graduated filter) shifts every sort key by Shift on the side where
 // it starts, fading to nothing where it ends, so the sort thins out or grows across the
-// picture instead of stopping at a hard edge. Its position and Shift can be keyframed.
+// picture instead of stopping at a hard edge. A radial gradient does the same inside a
+// circle with a soft edge. Both can be on at once and add up; their position, Shift and
+// fade can be keyframed.
 
 const MAX_W = 1000, MAX_H = 800;      // downscale big images to keep it realtime
 const MODES = ['brightness', 'hue', 'saturation', 'red', 'green', 'blue'];
@@ -45,6 +47,7 @@ const TOOL_HINTS = {
   ellipse: 'Drag to make an ellipse. That is a fancy word for a squished circle. Hold Shift for a real circle. Alt cuts a hole. Delete makes it go away.',
   erase: 'This is the eraser. It erases. That is what erasers do.',
   grad: 'Drag across the picture. Where you start, every pixel gets pushed up or down by Shift. Where you let go, nothing happens. In between it fades, like a sunset. Drag the dots to change it, or the middle to move it. Shift key keeps it straight.',
+  radial: 'Drag out from the middle, like a ripple in a puddle. Inside the circle every pixel gets pushed up or down by Shift. Outside, nothing. Fade says how soft the edge is. Drag the middle to move it, or the ring to make it bigger.',
 };
 
 let W, H;
@@ -79,14 +82,14 @@ let undoStack = [];
 let brk = null, brkKey = '';
 let edgeMag = null, edgeVersion = -1;   // Uint8Array: Sobel edge strength per pixel
 
-// Gradient: Int16Array added to the sort key per pixel, or null when there is no gradient.
+// Gradients: Int16Array added to the sort key per pixel, or null when there is no gradient.
 let shift = null, shiftSig = '';
 
 let cam = null, camReady = false, camTime = -1, camTimer = 0;
 let recording = false;
 
 // Keyframes: snapshots of the settings below, played in a loop.
-const KEY_NUM = ['lo', 'hi', 'angle', 'curl', 'scale', 'edge', 'length', 'amp', 'waves', 'wnoise', 'speed', 'split', 'gamt', 'gx1', 'gy1', 'gx2', 'gy2'];   // eased between keys
+const KEY_NUM = ['lo', 'hi', 'angle', 'curl', 'scale', 'edge', 'length', 'amp', 'waves', 'wnoise', 'speed', 'split', 'gamt', 'gx1', 'gy1', 'gx2', 'gy2', 'ramt', 'rx1', 'ry1', 'rx2', 'ry2', 'rfeather'];   // eased between keys
 const KEY_SET = ['mode', 'reverse', 'path', 'breaks', 'seed', 'sortBy', 'spanDir'];       // switch halfway
 const MAX_KEYS = 16;
 const KEY_STORE = 'pixel-sorter-keys';
@@ -108,6 +111,8 @@ const state = {
   rate: 30,                                          // Destroy and Repentance speed; 30 is the base pace
   grad: false, gamt: 80,                             // gradient on, and how far it shifts keys at its start
   gx1: 500, gy1: 200, gx2: 500, gy2: 600,            // gradient start (full shift) and end (none), in thousandths of the image
+  rgrad: false, ramt: 80, rfeather: 50,              // radial gradient on, its shift, and how much of it fades (percent)
+  rx1: 500, ry1: 500, rx2: 700, ry2: 500,            // radial centre and a point on its outer ring, in thousandths
 };
 
 const $ = id => document.getElementById(id);
@@ -640,7 +645,7 @@ function hitTest(p) {
   return null;
 }
 
-const CURSORS = { l: 'ew-resize', r: 'ew-resize', t: 'ns-resize', b: 'ns-resize', lt: 'nwse-resize', rb: 'nwse-resize', rt: 'nesw-resize', lb: 'nesw-resize', move: 'move', p1: 'grab', p2: 'grab' };
+const CURSORS = { l: 'ew-resize', r: 'ew-resize', t: 'ns-resize', b: 'ns-resize', lt: 'nwse-resize', rb: 'nwse-resize', rt: 'nesw-resize', lb: 'nesw-resize', move: 'move', p1: 'grab', p2: 'grab', ring: 'grab' };
 
 function updateCursor() {
   const canvas = document.querySelector('#stage canvas');
@@ -704,7 +709,7 @@ function renderOverlay() {
     }
   }
 
-  if (show && state.grad && state.tool === 'grad') drawGrad(ctx, px);
+  if (show && isGradTool(state.tool) && state[GRADS[state.tool].on]) drawGrad(ctx, px, state.tool);
 
   // lasso in progress: dashed outline that previews the closing edge
   if (drag?.kind === 'new' && drag.s.type === 'lasso' && drag.s.pts.length > 1) {
@@ -725,35 +730,53 @@ function renderOverlay() {
   syncAreaUI();
 }
 
-// Start, middle and end lines of the gradient, the dots that move its ends, and its Shift.
-function drawGrad(ctx, px) {
-  const g = gradPx(), dx = g.x2 - g.x1, dy = g.y2 - g.y1, len = Math.hypot(dx, dy);
-  const lx = len ? -dy / len : 1, ly = len ? dx / len : 0, L = W + H;
-  const mx = (g.x1 + g.x2) / 2, my = (g.y1 + g.y2) / 2;
-  const line = (x, y, w, color, dash) => {
-    ctx.beginPath(); ctx.moveTo(x - lx * L, y - ly * L); ctx.lineTo(x + lx * L, y + ly * L);
+// Draw the gradient of `kind` with the dots that change it and its Shift.
+// Linear: start, middle and end lines. Radial: inner ring (full shift) and outer ring (none).
+function drawGrad(ctx, px, kind) {
+  const g = gradPx(kind), f = GRADS[kind];
+  const hot = e => (drag?.kind === 'grad' && drag.grad === kind ? drag.edges : hoverHit?.edges) === e;
+  const under = (w, dash, color) => {
     ctx.setLineDash([]); ctx.lineWidth = (w + 2) * px; ctx.strokeStyle = 'rgba(13, 10, 8, .55)'; ctx.stroke();
     ctx.setLineDash(dash.map(d => d * px)); ctx.lineWidth = w * px; ctx.strokeStyle = color; ctx.stroke();
   };
-  line(g.x1, g.y1, 2, AREA.color, []);
-  line(mx, my, 1, AREA.faint, [2, 4]);
-  line(g.x2, g.y2, 1.5, AREA.light, [6, 4]);
-  ctx.setLineDash([]);
-  const hot = e => (drag?.kind === 'grad' ? drag.edges : hoverHit?.edges) === e;
   const dot = (x, y, r, fill) => {
+    ctx.setLineDash([]);
     ctx.beginPath(); ctx.arc(x, y, r * px, 0, Math.PI * 2);
     ctx.fillStyle = fill; ctx.fill();
     ctx.lineWidth = 1.5 * px; ctx.strokeStyle = 'rgba(13, 10, 8, .85)'; ctx.stroke();
   };
-  dot(g.x1, g.y1, hot('p1') ? 6 : 5, AREA.color);
-  dot(g.x2, g.y2, hot('p2') ? 6 : 5, AREA.light);
-  dot(mx, my, hot('move') ? 4.5 : 3.5, hot('move') ? AREA.color : AREA.light);
-  const label = (state.gamt > 0 ? '+' : '') + state.gamt;
+  let lx, ly;
+  if (kind === 'radial') {
+    const r = Math.hypot(g.x2 - g.x1, g.y2 - g.y1), inner = r * (1 - state[f.feather] / 100);
+    const ring = (rad, w, dash, color) => { ctx.beginPath(); ctx.arc(g.x1, g.y1, Math.max(0, rad), 0, Math.PI * 2); under(w, dash, color); };
+    ring(r, hot('ring') ? 2.5 : 1.5, [6, 4], AREA.light);
+    if (inner > 0.5) ring(inner, 2, [], AREA.color);
+    ctx.beginPath(); ctx.moveTo(g.x1, g.y1); ctx.lineTo(g.x2, g.y2); under(1, [2, 4], AREA.faint);
+    dot(g.x1, g.y1, hot('move') ? 6 : 5, AREA.color);
+    dot(g.x2, g.y2, hot('p2') ? 6 : 5, AREA.light);
+    lx = g.x1; ly = g.y1;
+  } else {
+    const dx = g.x2 - g.x1, dy = g.y2 - g.y1, len = Math.hypot(dx, dy);
+    const ux = len ? -dy / len : 1, uy = len ? dx / len : 0, L = W + H;
+    const mx = (g.x1 + g.x2) / 2, my = (g.y1 + g.y2) / 2;
+    const line = (x, y, w, color, dash) => {
+      ctx.beginPath(); ctx.moveTo(x - ux * L, y - uy * L); ctx.lineTo(x + ux * L, y + uy * L); under(w, dash, color);
+    };
+    line(g.x1, g.y1, 2, AREA.color, []);
+    line(mx, my, 1, AREA.faint, [2, 4]);
+    line(g.x2, g.y2, 1.5, AREA.light, [6, 4]);
+    dot(g.x1, g.y1, hot('p1') ? 6 : 5, AREA.color);
+    dot(g.x2, g.y2, hot('p2') ? 6 : 5, AREA.light);
+    dot(mx, my, hot('move') ? 4.5 : 3.5, hot('move') ? AREA.color : AREA.light);
+    lx = g.x1; ly = g.y1;
+  }
+  ctx.setLineDash([]);
+  const label = signed(state[f.amt]);
   ctx.font = `600 ${12 * px}px system-ui, sans-serif`;
   ctx.textBaseline = 'middle';
   ctx.lineWidth = 3 * px; ctx.strokeStyle = 'rgba(13, 10, 8, .8)';
-  ctx.strokeText(label, g.x1 + 10 * px, g.y1 - 10 * px);
-  ctx.fillStyle = AREA.color; ctx.fillText(label, g.x1 + 10 * px, g.y1 - 10 * px);
+  ctx.strokeText(label, lx + 10 * px, ly - 10 * px);
+  ctx.fillStyle = AREA.color; ctx.fillText(label, lx + 10 * px, ly - 10 * px);
 }
 
 // The selected area's own angle, shown while it can be edited.
@@ -777,7 +800,7 @@ function setAreaAngle(a) {
 }
 
 // Undo snapshots the whole shape list; shapes are small (points and boxes).
-const gradState = () => ({ grad: state.grad, gx1: state.gx1, gy1: state.gy1, gx2: state.gx2, gy2: state.gy2 });
+const gradState = () => Object.fromEntries(GRAD_FIELDS.map(k => [k, state[k]]));
 
 function snapshot() {
   undoStack.push({ shapes: JSON.parse(JSON.stringify(shapes)), sel: selected ? shapes.indexOf(selected) : -1, grad: gradState() });
@@ -797,10 +820,10 @@ function undo() {
 }
 
 function clearAreas() {
-  if (!maskCtx || (!shapes.length && !state.grad)) return;
+  if (!maskCtx || (!shapes.length && !state.grad && !state.rgrad)) return;
   snapshot();
   shapes = []; selected = null; hoverHit = null;
-  state.grad = false;
+  state.grad = state.rgrad = false;
   maskDirty = true;
   syncUI();
 }
@@ -835,45 +858,68 @@ function fitShape(s, o, ob, nb) {
   s.pts = o.pts.map(p => ({ x: fx(p.x), y: fy(p.y) }));
 }
 
-// ---------- gradient ----------
+// ---------- gradients ----------
 //
-// The gradient runs from its start point (full Shift) to its end point (no shift).
-// Past the start the whole Shift applies, past the end nothing does. It shows as three
-// lines across the picture, square to the drag: start, middle and end.
+// Two kinds, which can both be on and add up:
+// Linear runs from its start point (full Shift) to its end point (no shift). Past the start
+// the whole Shift applies, past the end nothing does.
+// Radial is a circle around point 1 reaching out to point 2: the whole Shift inside its
+// inner ring, none outside its outer ring, fading in between. Fade sets how far in the
+// inner ring sits (0 is a hard edge, 100 fades all the way from the centre).
+// Points are kept in thousandths of the image, so they survive a new picture.
 
-const gradPx = () => ({ x1: state.gx1 * W / 1000, y1: state.gy1 * H / 1000, x2: state.gx2 * W / 1000, y2: state.gy2 * H / 1000 });
+const GRADS = {
+  grad: { on: 'grad', amt: 'gamt', x1: 'gx1', y1: 'gy1', x2: 'gx2', y2: 'gy2' },
+  radial: { on: 'rgrad', amt: 'ramt', x1: 'rx1', y1: 'ry1', x2: 'rx2', y2: 'ry2', feather: 'rfeather' },
+};
+const GRAD_FIELDS = Object.values(GRADS).flatMap(f => Object.values(f));
+const isGradTool = t => Object.hasOwn(GRADS, t);
+const signed = n => (n > 0 ? '+' : '') + n;
 
-function setGradPx(a, b) {
-  state.gx1 = a.x / W * 1000; state.gy1 = a.y / H * 1000;
-  state.gx2 = b.x / W * 1000; state.gy2 = b.y / H * 1000;
+function gradPx(kind) {
+  const f = GRADS[kind];
+  return { x1: state[f.x1] * W / 1000, y1: state[f.y1] * H / 1000, x2: state[f.x2] * W / 1000, y2: state[f.y2] * H / 1000 };
 }
 
-// What a press at p grabs: an end dot, or the middle (to move it all).
-function gradHit(p) {
-  if (!state.grad) return null;
-  const g = gradPx(), tol = 9 * screenScale();
-  if (Math.hypot(p.x - g.x1, p.y - g.y1) < tol) return { edges: 'p1' };
+function setGradPx(kind, a, b) {
+  const f = GRADS[kind];
+  state[f.x1] = a.x / W * 1000; state[f.y1] = a.y / H * 1000;
+  state[f.x2] = b.x / W * 1000; state[f.y2] = b.y / H * 1000;
+}
+
+// What a press at p grabs: an end dot, the ring of a radial (to resize), or the middle (to move it all).
+function gradHit(kind, p) {
+  if (!state[GRADS[kind].on]) return null;
+  const g = gradPx(kind), tol = 9 * screenScale();
   if (Math.hypot(p.x - g.x2, p.y - g.y2) < tol) return { edges: 'p2' };
+  if (kind === 'radial') {
+    const d = Math.hypot(p.x - g.x1, p.y - g.y1), r = Math.hypot(g.x2 - g.x1, g.y2 - g.y1);
+    if (d < tol * 1.5) return { edges: 'move' };
+    if (Math.abs(d - r) < tol * 0.6) return { edges: 'ring' };
+    return null;
+  }
+  if (Math.hypot(p.x - g.x1, p.y - g.y1) < tol) return { edges: 'p1' };
   const mx = (g.x1 + g.x2) / 2, my = (g.y1 + g.y2) / 2, dx = g.x2 - g.x1, dy = g.y2 - g.y1, len = Math.hypot(dx, dy);
   if (Math.hypot(p.x - mx, p.y - my) < tol * 1.5) return { edges: 'move' };
   if (len && Math.abs((p.x - mx) * dx + (p.y - my) * dy) / len < tol / 2) return { edges: 'move' };
   return null;
 }
 
-function removeGrad() {
-  if (!state.grad) return;
+function removeGrad(kind) {
+  const on = GRADS[kind].on;
+  if (!state[on]) return;
   snapshot();
-  state.grad = false;
+  state[on] = false;
   hoverHit = null; overlayDirty = true;
   syncUI();
 }
 
-function startGrad(e, p) {
+function startGrad(kind, e, p) {
   holdKeys();
-  const hit = gradHit(p);
+  const hit = gradHit(kind, p);
   snapshot();
-  if (!hit) { state.grad = true; setGradPx(p, p); }
-  drag = { kind: 'grad', edges: hit ? hit.edges : 'p2', isNew: !hit, start: p, orig: gradPx(), moved: false };
+  if (!hit) { state[GRADS[kind].on] = true; setGradPx(kind, p, p); }
+  drag = { kind: 'grad', grad: kind, edges: hit ? hit.edges : 'p2', isNew: !hit, start: p, orig: gradPx(kind), moved: false };
   overlayDirty = true;
   syncUI();
 }
@@ -881,15 +927,18 @@ function startGrad(e, p) {
 function moveGrad(e, p) {
   const g = drag, dx = p.x - g.start.x, dy = p.y - g.start.y, o = g.orig;
   const a = { x: o.x1, y: o.y1 }, b = { x: o.x2, y: o.y2 };
-  if (g.edges !== 'p2') { a.x += dx; a.y += dy; }
-  if (g.edges !== 'p1') { b.x += dx; b.y += dy; }
+  if (g.edges === 'ring') { b.x = p.x; b.y = p.y; }  // the ring follows the pointer
+  else {
+    if (g.edges !== 'p2') { a.x += dx; a.y += dy; }
+    if (g.edges !== 'p1') { b.x += dx; b.y += dy; }
+  }
   if (e.shiftKey && g.edges !== 'move') {           // snap the dragged dot to 45 degree steps
     const [m, f] = g.edges === 'p1' ? [a, b] : [b, a];
     const len = Math.hypot(m.x - f.x, m.y - f.y), q = Math.PI / 4;
     const ang = Math.round(Math.atan2(m.y - f.y, m.x - f.x) / q) * q;
     m.x = f.x + Math.cos(ang) * len; m.y = f.y + Math.sin(ang) * len;
   }
-  setGradPx(a, b);
+  setGradPx(g.grad, a, b);
   g.moved = g.moved || dx !== 0 || dy !== 0;
   overlayDirty = true;
 }
@@ -905,25 +954,44 @@ function endGrad() {
   syncUI();
 }
 
-// Rebuild the per pixel key shift when the gradient changes: Shift at the start,
-// fading linearly to 0 at the end.
+// Rebuild the per pixel key shift when a gradient changes. The linear one is Shift at its
+// start fading to 0 at its end; the radial one is Shift inside its inner ring fading to 0
+// at its outer ring. Where both reach, they add up.
 function ensureShift() {
-  const sig = state.grad && state.gamt ? [state.gamt, state.gx1, state.gy1, state.gx2, state.gy2, W, H].join() : '';
+  const lin = state.grad && state.gamt, rad = state.rgrad && state.ramt;
+  const sig = lin || rad ? [lin, rad, ...GRAD_FIELDS.map(k => state[k]), W, H].join() : '';
   if (sig === shiftSig) return;
   shiftSig = sig;
   overlayDirty = true;
   if (!sig) { shift = null; return; }
   if (!shift || shift.length !== W * H) shift = new Int16Array(W * H);
-  const g = gradPx(), dx = g.x2 - g.x1, dy = g.y2 - g.y1, len2 = dx * dx + dy * dy || 1;
-  const ux = dx / len2, uy = dy / len2, amt = state.gamt;
-  for (let y = 0, i = 0; y < H; y++) {
-    let t = -g.x1 * ux + (y - g.y1) * uy;           // 0 at the start line, 1 at the end line
-    for (let x = 0; x < W; x++, i++, t += ux) shift[i] = t <= 0 ? amt : t >= 1 ? 0 : Math.round(amt * (1 - t));
+  shift.fill(0);
+  if (lin) {
+    const g = gradPx('grad'), dx = g.x2 - g.x1, dy = g.y2 - g.y1, len2 = dx * dx + dy * dy || 1;
+    const ux = dx / len2, uy = dy / len2, amt = state.gamt;
+    for (let y = 0, i = 0; y < H; y++) {
+      let t = -g.x1 * ux + (y - g.y1) * uy;         // 0 at the start line, 1 at the end line
+      for (let x = 0; x < W; x++, i++, t += ux) shift[i] += t <= 0 ? amt : t >= 1 ? 0 : Math.round(amt * (1 - t));
+    }
+  }
+  if (rad) {
+    const g = gradPx('radial'), r = Math.hypot(g.x2 - g.x1, g.y2 - g.y1);
+    const inner = r * (1 - state.rfeather / 100), amt = state.ramt, span = r - inner;
+    const x0 = Math.max(0, Math.floor(g.x1 - r)), x1 = Math.min(W - 1, Math.ceil(g.x1 + r));
+    const y0 = Math.max(0, Math.floor(g.y1 - r)), y1 = Math.min(H - 1, Math.ceil(g.y1 + r));
+    for (let y = y0; y <= y1; y++) {
+      const dy = y - g.y1;
+      for (let x = x0, i = y * W + x0; x <= x1; x++, i++) {
+        const d = Math.hypot(x - g.x1, dy);
+        if (d >= r) continue;
+        shift[i] += d <= inner ? amt : Math.round(amt * (r - d) / span);
+      }
+    }
   }
 }
 
 function startGesture(e, p) {
-  if (state.tool === 'grad') return startGrad(e, p);
+  if (isGradTool(state.tool)) return startGrad(state.tool, e, p);
   const hit = editTool() ? hitTest(p) : null;
   if (!hit && state.tool === 'move') { selected = null; overlayDirty = true; return; }
   snapshot();
@@ -1549,7 +1617,7 @@ function draw() {
     state.lo, state.hi, state.angle, state.reverse, state.mode, state.showOriginal, imageVersion, maskVersion,
     state.path, state.curl, state.scale, state.seed, state.breaks, state.edge, state.length,
     state.sortBy, state.spanDir, state.split,
-    state.grad ? [state.gamt, state.gx1, state.gy1, state.gx2, state.gy2] : '',
+    state.grad || state.rgrad ? GRAD_FIELDS.map(k => state[k]) : '',
     state.path === 'wave' ? [state.amp, state.waves, state.wnoise, state.phase.toFixed(2)] : '',
   ].join();
   if (sig === lastSignature && !recording) return;   // saveGif clears the canvas, so always draw while recording
@@ -1740,8 +1808,9 @@ function bindUI() {
   $('areaOwn').addEventListener('change', e => { setAreaAngle(e.target.checked ? state.angle : null); areaAngleEdit = false; });
   $('areaAngle').addEventListener('input', e => setAreaAngle(+e.target.value));
   $('areaAngle').addEventListener('change', () => { areaAngleEdit = false; });
-  $('gamt').addEventListener('input', e => { state.gamt = +e.target.value; syncUI(); });
-  $('gradRemove').addEventListener('click', removeGrad);
+  ['gamt', 'ramt', 'rfeather'].forEach(id => $(id).addEventListener('input', e => { state[id] = +e.target.value; overlayDirty = true; syncUI(); }));
+  $('gradRemove').addEventListener('click', () => removeGrad('grad'));
+  $('radRemove').addEventListener('click', () => removeGrad('radial'));
 
   $('lo').addEventListener('input', e => setBand(+e.target.value, state.hi));
   $('hi').addEventListener('input', e => setBand(state.lo, +e.target.value));
@@ -1752,7 +1821,7 @@ function bindUI() {
   $('keyDelete').addEventListener('click', deleteKey);
   $('step').addEventListener('input', e => setStep(+e.target.value / 10));
   // Capture phase: pause before the control's own handler changes the setting.
-  const keyed = '[data-mode], [data-dir], [data-path], [data-breaks], [data-rev], [data-spandir], .reseed, #sortBy, #split, #angle, #curl, #scale, #edge, #length, #amp, #waves, #wnoise, #speed, #gamt';
+  const keyed = '[data-mode], [data-dir], [data-path], [data-breaks], [data-rev], [data-spandir], .reseed, #sortBy, #split, #angle, #curl, #scale, #edge, #length, #amp, #waves, #wnoise, #speed, #gamt, #ramt, #rfeather';
   ['click', 'input'].forEach(ev => document.addEventListener(ev, e => { if (e.target.closest?.(keyed)) holdKeys(); }, true));
 
   $('brush').addEventListener('input', e => setBrush(+e.target.value));
@@ -1791,7 +1860,7 @@ function bindUI() {
     const p = toImage(e);
     if (state.tool !== 'band') { hover = p; overlayDirty = true; }
     if (!canvas.hasPointerCapture(e.pointerId)) {
-      const h = state.tool === 'grad' ? gradHit(p) : editTool() ? hitTest(p) : null;
+      const h = isGradTool(state.tool) ? gradHit(state.tool, p) : editTool() ? hitTest(p) : null;
       if (h?.s !== hoverHit?.s || h?.edges !== hoverHit?.edges) { hoverHit = h; updateCursor(); }
       return;
     }
@@ -1840,9 +1909,10 @@ function bindUI() {
       case 'l': setTool('lasso'); break;
       case 'e': setTool('erase'); break;
       case 't': setTool('grad'); break;
+      case 'u': setTool('radial'); break;
       case 'escape': if (selected) { selected = null; overlayDirty = true; } else setTool('band'); break;
       case 'delete': case 'backspace':
-        if (state.tool === 'grad') { e.preventDefault(); removeGrad(); }
+        if (isGradTool(state.tool)) { e.preventDefault(); removeGrad(state.tool); }
         else if (editTool()) { e.preventDefault(); deleteSelected(); }
         break;
       case '[': setBrush(state.brush * 0.8); break;
@@ -1921,9 +1991,14 @@ function syncUI() {
   $('band').dataset.mode = MODES[state.mode];
   $('brushRow').hidden = !(state.tool === 'brush' || state.tool === 'erase');
   $('brush').value = state.brush; $('brushOut').textContent = state.brush;
-  $('gradRow').hidden = !(state.tool === 'grad' || state.grad);
-  $('gamt').value = state.gamt; $('gamtOut').textContent = (state.gamt > 0 ? '+' : '') + state.gamt;
+  // each gradient's controls show with its tool, or while it is on and the other gradient tool is not picked
+  $('gradRow').hidden = !(state.tool === 'grad' || (state.grad && !isGradTool(state.tool)));
+  $('radRow').hidden = !(state.tool === 'radial' || (state.rgrad && !isGradTool(state.tool)));
+  $('gamt').value = state.gamt; $('gamtOut').textContent = signed(state.gamt);
+  $('ramt').value = state.ramt; $('ramtOut').textContent = signed(state.ramt);
+  $('rfeather').value = state.rfeather; $('rfeatherOut').textContent = state.rfeather;
   $('gradRemove').disabled = !state.grad;
+  $('radRemove').disabled = !state.rgrad;
   $('toolHint').textContent = TOOL_HINTS[state.tool];
   updateCursor();
   renderKeys();
@@ -1949,6 +2024,6 @@ function updateReadout() {
     `decay <b>${Math.round(decayLevel() * 100)}%</b>${destroying ? ', destroying' : ''}<br>` +
     `breaks <b>${state.breaks === 'none' ? 'none' : state.breaks === 'edges' ? 'at edges' : 'random'}</b>, lines <b>${paths ? paths.starts.length - 1 : 0}</b><br>` +
     `keys <b>${keyframes.length || 'none'}</b>${keyframes.length >= 2 ? `, ${state.step.toFixed(1)}s each` : ''}<br>` +
-    `areas <b>${maskCount ? share.toFixed(1) + '%' : 'none, whole image'}</b>, gradient <b>${state.grad ? (state.gamt > 0 ? '+' : '') + state.gamt : 'none'}</b><br>` +
+    `areas <b>${maskCount ? share.toFixed(1) + '%' : 'none, whole image'}</b>, gradients <b>${[state.grad && 'linear ' + signed(state.gamt), state.rgrad && 'radial ' + signed(state.ramt)].filter(Boolean).join(', ') || 'none'}</b><br>` +
     `sort <b>${lastSortMs.toFixed(1)} ms</b> per frame`;
 }

@@ -148,7 +148,7 @@
   .tools { display: grid; gap: 4px; }
   .tool-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
   .tool-row.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .tool-row.fit { grid-template-columns: repeat(4, auto); }
+  .tool-row.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tools button { padding: 9px 4px; font-size: 12px; }
   .tools button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 
@@ -313,18 +313,26 @@
             <button type="button" data-tool="brush" aria-pressed="false">Brush</button>
             <button type="button" data-tool="erase" aria-pressed="false">Erase</button>
           </div>
-          <div class="tool-row fit">
+          <div class="tool-row">
             <button type="button" data-tool="lasso" aria-pressed="false">Lasso</button>
             <button type="button" data-tool="rect" aria-pressed="false">Rectangle</button>
             <button type="button" data-tool="ellipse" aria-pressed="false">Ellipse</button>
-            <button type="button" data-tool="grad" aria-pressed="false">Gradient</button>
+          </div>
+          <div class="tool-row two">
+            <button type="button" data-tool="grad" aria-pressed="false">Linear gradient</button>
+            <button type="button" data-tool="radial" aria-pressed="false">Radial gradient</button>
           </div>
         </div>
         <label class="slider" id="brushRow" hidden><span>Size</span><input id="brush" type="range" min="4" max="160" value="40"><output id="brushOut">40</output></label>
         <p class="hint" id="toolHint"></p>
         <div class="group" id="gradRow" hidden>
           <label class="slider"><span>Shift</span><input id="gamt" type="range" min="-200" max="200" value="80"><output id="gamtOut">+80</output></label>
-          <button id="gradRemove" type="button">Remove gradient</button>
+          <button id="gradRemove" type="button">Remove linear gradient</button>
+        </div>
+        <div class="group" id="radRow" hidden>
+          <label class="slider"><span>Shift</span><input id="ramt" type="range" min="-200" max="200" value="80"><output id="ramtOut">+80</output></label>
+          <label class="slider"><span>Fade</span><input id="rfeather" type="range" min="0" max="100" value="50"><output id="rfeatherOut">50</output></label>
+          <button id="radRemove" type="button">Remove radial gradient</button>
         </div>
         <div class="group" id="areaRow" hidden>
           <label class="check"><input id="areaOwn" type="checkbox"> Own angle for this area</label>
@@ -368,7 +376,7 @@
       </div>
 
       <div class="readout" id="readout">Loading</div>
-      <p class="hint">These are buttons on your keyboard. The keyboard is the flat thing with letters on it. <kbd>Space</kbd> pause, <kbd>V</kbd> columns or rows, <kbd>,</kbd> <kbd>.</kbd> angle, <kbd>F</kbd> line shape, <kbd>X</kbd> breaks, <kbd>N</kbd> new seed, <kbd>K</kbd> bake, <kbd>D</kbd> damnation, <kbd>P</kbd> repentance, <kbd>A</kbd> add key, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>G</kbd> GIF, <kbd>C</kbd> camera, <kbd>M</kbd> key, <kbd>R</kbd> order, <kbd>W</kbd> each span, hold <kbd>O</kbd> original, <kbd>B</kbd> brush, <kbd>L</kbd> lasso, <kbd>E</kbd> erase, <kbd>T</kbd> gradient, <kbd>Del</kbd> remove shape or gradient, <kbd>Esc</kbd> deselect or band tool, <kbd>[</kbd> <kbd>]</kbd> brush size, <kbd>I</kbd> invert, <kbd>Ctrl Z</kbd> undo</p>
+      <p class="hint">These are buttons on your keyboard. The keyboard is the flat thing with letters on it. <kbd>Space</kbd> pause, <kbd>V</kbd> columns or rows, <kbd>,</kbd> <kbd>.</kbd> angle, <kbd>F</kbd> line shape, <kbd>X</kbd> breaks, <kbd>N</kbd> new seed, <kbd>K</kbd> bake, <kbd>D</kbd> damnation, <kbd>P</kbd> repentance, <kbd>A</kbd> add key, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>G</kbd> GIF, <kbd>C</kbd> camera, <kbd>M</kbd> key, <kbd>R</kbd> order, <kbd>W</kbd> each span, hold <kbd>O</kbd> original, <kbd>B</kbd> brush, <kbd>L</kbd> lasso, <kbd>E</kbd> erase, <kbd>T</kbd> linear gradient, <kbd>U</kbd> radial gradient, <kbd>Del</kbd> remove shape or gradient, <kbd>Esc</kbd> deselect or band tool, <kbd>[</kbd> <kbd>]</kbd> brush size, <kbd>I</kbd> invert, <kbd>Ctrl Z</kbd> undo</p>
     </aside>
     </div>
   </div>
