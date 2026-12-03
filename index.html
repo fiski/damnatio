@@ -90,7 +90,9 @@
 
   [hidden] { display: none !important; }
   #overlay { position: absolute; inset: 0; height: 100% !important; pointer-events: none; }
-  .tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .tools { display: grid; gap: 4px; }
+  .tool-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .tool-row.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .tools button { padding: 9px 4px; }
   .tools button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 
@@ -151,12 +153,17 @@
       <div class="group">
         <span class="label">Areas</span>
         <div class="tools" role="group" aria-label="Canvas tool">
-          <button type="button" data-tool="band" aria-pressed="true">Band</button>
-          <button type="button" data-tool="brush" aria-pressed="false">Brush</button>
-          <button type="button" data-tool="lasso" aria-pressed="false">Lasso</button>
-          <button type="button" data-tool="rect" aria-pressed="false">Rectangle</button>
-          <button type="button" data-tool="ellipse" aria-pressed="false">Ellipse</button>
-          <button type="button" data-tool="erase" aria-pressed="false">Erase</button>
+          <div class="tool-row four">
+            <button type="button" data-tool="band" aria-pressed="true">Band</button>
+            <button type="button" data-tool="move" aria-pressed="false">Move</button>
+            <button type="button" data-tool="brush" aria-pressed="false">Brush</button>
+            <button type="button" data-tool="erase" aria-pressed="false">Erase</button>
+          </div>
+          <div class="tool-row">
+            <button type="button" data-tool="lasso" aria-pressed="false">Lasso</button>
+            <button type="button" data-tool="rect" aria-pressed="false">Rectangle</button>
+            <button type="button" data-tool="ellipse" aria-pressed="false">Ellipse</button>
+          </div>
         </div>
         <label class="slider" id="brushRow" hidden><span>Size</span><input id="brush" type="range" min="4" max="160" value="40"><output id="brushOut">40</output></label>
         <p class="hint" id="toolHint"></p>

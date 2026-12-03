@@ -13,8 +13,9 @@ const AREA_COLOR = '#eaa45e';
 const UNDO_LIMIT = 30;
 const TOOL_HINTS = {
   band: 'Drag on the image to set the band: across for low, down for high.',
+  move: 'Drag any area to move it. Drag the handles to resize. Delete removes the selected one.',
   brush: 'Paint the areas to sort. With no areas drawn, the whole image sorts.',
-  lasso: 'Draw an outline; it closes on release. Hold Alt to cut it out.',
+  lasso: 'Draw an outline; it closes on release. Hold Alt to cut it out. Drag the selected one or its handles to move or resize it.',
   rect: 'Drag to add a rectangle. Drag any edge or handle to resize, drag inside the selected one to move it. Shift keeps it square, Alt cuts it out, Delete removes it.',
   ellipse: 'Drag to add an ellipse. Drag any edge or handle to resize, drag inside the selected one to move it. Shift keeps it round, Alt cuts it out, Delete removes it.',
   erase: 'Paint to remove areas.',
@@ -240,11 +241,24 @@ function screenScale() {
   return shown ? W / shown : 1;
 }
 
-const shapeTool = () => state.tool === 'rect' || state.tool === 'ellipse';
+// Tools where existing areas can be selected, moved and resized.
+const editTool = () => state.tool === 'move' || state.tool === 'lasso' || state.tool === 'rect' || state.tool === 'ellipse';
 
-// The 8 resize handles around a box: corners and edge midpoints.
+// Bounding box of any shape. Brush strokes are padded by half their width.
+function bbox(s) {
+  if (isBox(s)) return norm(s);
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  for (const p of s.pts) {
+    if (p.x < x1) x1 = p.x; if (p.x > x2) x2 = p.x;
+    if (p.y < y1) y1 = p.y; if (p.y > y2) y2 = p.y;
+  }
+  const pad = s.type === 'stroke' ? s.size / 2 : 0;
+  return { x1: x1 - pad, y1: y1 - pad, x2: x2 + pad, y2: y2 + pad };
+}
+
+// The 8 resize handles around a shape: corners and edge midpoints of its bounding box.
 function handlesOf(s) {
-  const b = norm(s), cx = (b.x1 + b.x2) / 2, cy = (b.y1 + b.y2) / 2;
+  const b = bbox(s), cx = (b.x1 + b.x2) / 2, cy = (b.y1 + b.y2) / 2;
   return [
     { x: b.x1, y: b.y1, e: 'lt' }, { x: cx, y: b.y1, e: 't' }, { x: b.x2, y: b.y1, e: 'rt' },
     { x: b.x2, y: cy, e: 'r' }, { x: b.x2, y: b.y2, e: 'rb' }, { x: cx, y: b.y2, e: 'b' },
@@ -254,11 +268,11 @@ function handlesOf(s) {
 
 // Grab distance per axis; shrinks on small shapes so their middle can still be grabbed to move.
 function grabTol(s, tol) {
-  const b = norm(s);
+  const b = bbox(s);
   return { tx: Math.max(2, Math.min(tol, (b.x2 - b.x1) / 4)), ty: Math.max(2, Math.min(tol, (b.y2 - b.y1) / 4)) };
 }
 
-// Which edges of a box shape the point is on, as a string of l/r/t/b, or ''.
+// Which edges of a rectangle or ellipse the point is on, as a string of l/r/t/b, or ''.
 function edgeHit(s, p, tol) {
   const b = norm(s), { tx, ty } = grabTol(s, tol);
   if (s.type === 'rect') {
@@ -280,14 +294,44 @@ function edgeHit(s, p, tol) {
   return (ux < -0.38 ? 'l' : ux > 0.38 ? 'r' : '') + (uy < -0.38 ? 't' : uy > 0.38 ? 'b' : '');
 }
 
+function distToSegment(p, a, b) {
+  const vx = b.x - a.x, vy = b.y - a.y, len2 = vx * vx + vy * vy;
+  const t = len2 ? Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.y - a.y) * vy) / len2)) : 0;
+  return Math.hypot(p.x - a.x - t * vx, p.y - a.y - t * vy);
+}
+
 function insideShape(s, p) {
+  if (s.type === 'stroke') {
+    const r = s.size / 2, pts = s.pts;
+    if (pts.length === 1) return Math.hypot(p.x - pts[0].x, p.y - pts[0].y) <= r;
+    for (let k = 1; k < pts.length; k++) if (distToSegment(p, pts[k - 1], pts[k]) <= r) return true;
+    return false;
+  }
+  if (s.type === 'lasso') {                          // even-odd ray cast, like the canvas fill
+    let inside = false;
+    for (let k = 0, j = s.pts.length - 1; k < s.pts.length; j = k++) {
+      const a = s.pts[k], b = s.pts[j];
+      if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+    }
+    return inside;
+  }
   const b = norm(s);
   if (s.type === 'rect') return p.x >= b.x1 && p.x <= b.x2 && p.y >= b.y1 && p.y <= b.y2;
   const rx = (b.x2 - b.x1) / 2, ry = (b.y2 - b.y1) / 2;
   return rx > 0 && ry > 0 && ((p.x - b.x1 - rx) / rx) ** 2 + ((p.y - b.y1 - ry) / ry) ** 2 <= 1;
 }
 
-// What a press at p would grab: a handle or edge (resize), or the selected shape's body (move).
+// Topmost area under p. Areas that add come before cut-outs, since a cut-out shows as empty.
+function topShapeAt(p) {
+  for (const cut of [false, true]) {
+    for (let k = shapes.length - 1; k >= 0; k--) if (shapes[k].sub === cut && insideShape(shapes[k], p)) return shapes[k];
+  }
+  return null;
+}
+
+// What a press at p would grab: a handle or edge (resize), or a body (move).
+// In the Move tool any area's body can be grabbed; in the drawing tools only the selected one,
+// so dragging elsewhere still draws.
 function hitTest(p) {
   const tol = 8 * screenScale();
   if (selected) {
@@ -295,17 +339,20 @@ function hitTest(p) {
     for (const h of handlesOf(selected)) if (Math.abs(p.x - h.x) < tx && Math.abs(p.y - h.y) < ty) return { s: selected, edges: h.e };
   }
   const boxes = shapes.filter(isBox);
-  if (selected) { boxes.splice(boxes.indexOf(selected), 1); boxes.push(selected); }
+  if (selected && isBox(selected)) { boxes.splice(boxes.indexOf(selected), 1); boxes.push(selected); }
   for (let k = boxes.length - 1; k >= 0; k--) {
     const e = edgeHit(boxes[k], p, tol);
     if (e) return { s: boxes[k], edges: e };
   }
-  if (selected && insideShape(selected, p)) return { s: selected, edges: 'move' };
-  return null;
-}
-
-function topShapeAt(p) {
-  for (let k = shapes.length - 1; k >= 0; k--) if (isBox(shapes[k]) && insideShape(shapes[k], p)) return shapes[k];
+  if (selected) {
+    const b = bbox(selected);
+    const inSel = isBox(selected) ? insideShape(selected, p) : p.x >= b.x1 && p.x <= b.x2 && p.y >= b.y1 && p.y <= b.y2;
+    if (inSel) return { s: selected, edges: 'move' };
+  }
+  if (state.tool === 'move') {
+    const s = topShapeAt(p);
+    if (s) return { s, edges: 'move' };
+  }
   return null;
 }
 
@@ -314,7 +361,7 @@ const CURSORS = { l: 'ew-resize', r: 'ew-resize', t: 'ns-resize', b: 'ns-resize'
 function updateCursor() {
   const canvas = document.querySelector('#stage canvas');
   if (!canvas) return;
-  let c = 'crosshair';
+  let c = state.tool === 'move' ? 'default' : 'crosshair';
   if (state.tool === 'brush' || state.tool === 'erase') c = 'none';
   else if (drag?.kind === 'edit') c = CURSORS[drag.edges];
   else if (hoverHit) c = CURSORS[hoverHit.edges];
@@ -332,15 +379,23 @@ function renderOverlay() {
   ctx.save();
   ctx.lineCap = ctx.lineJoin = 'round';
 
-  // in the shape tools, outline every editable box so its edges can be found
-  if (shapeTool()) {
+  // in the edit tools, outline every rectangle, ellipse and lasso so they can be found
+  if (editTool()) {
     for (const s of shapes) {
-      if (!isBox(s)) continue;
+      if (s.type === 'stroke') continue;
       const hot = s === selected || s === hoverHit?.s || s === drag?.s;
       ctx.setLineDash(s.sub ? [4 * px, 3 * px] : []);
       ctx.lineWidth = (hot ? 2 : 1) * px;
       ctx.strokeStyle = s.sub ? 'rgba(240, 231, 219, .9)' : hot ? AREA_COLOR : 'rgba(234, 164, 94, .55)';
       tracePath(ctx, s); ctx.stroke();
+    }
+    // brush strokes and lassos show their bounding box while hovered or selected
+    for (const s of [hoverHit?.s, selected]) {
+      if (!s || isBox(s)) continue;
+      const b = bbox(s);
+      ctx.setLineDash([4 * px, 3 * px]);
+      ctx.lineWidth = 1 * px; ctx.strokeStyle = '#f0e7db';
+      ctx.strokeRect(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1);
     }
     ctx.setLineDash([]);
     if (selected) {
@@ -411,12 +466,27 @@ function setBoxFromDrag(g) {
   Object.assign(g.s, { x1: g.start.x, y1: g.start.y, x2: g.start.x + dx, y2: g.start.y + dy });
 }
 
+// Fit a shape whose original state was `o` (box `ob`) into the new box `nb`.
+// Points are scaled inside the box; brush width stays the same.
+function fitShape(s, o, ob, nb) {
+  if (isBox(s)) { Object.assign(s, nb); return; }
+  const n = norm(nb), pad = s.type === 'stroke' ? s.size / 2 : 0;
+  const axis = (a1, a2, b1, b2) => {
+    const ow = a2 - a1 - 2 * pad, nw = Math.max(0, b2 - b1 - 2 * pad);
+    return ow > 0 ? v => b1 + pad + (v - a1 - pad) * (nw / ow) : v => v + (b1 + b2 - a1 - a2) / 2;
+  };
+  const fx = axis(ob.x1, ob.x2, n.x1, n.x2), fy = axis(ob.y1, ob.y2, n.y1, n.y2);
+  s.pts = o.pts.map(p => ({ x: fx(p.x), y: fy(p.y) }));
+}
+
 function startGesture(e, p) {
-  const hit = shapeTool() ? hitTest(p) : null;
+  const hit = editTool() ? hitTest(p) : null;
+  if (!hit && state.tool === 'move') { selected = null; overlayDirty = true; return; }
   snapshot();
   if (hit) {
     selected = hit.s;
-    drag = { kind: 'edit', s: hit.s, edges: hit.edges, start: p, orig: norm(hit.s), moved: false };
+    const ob = bbox(hit.s);
+    drag = { kind: 'edit', s: hit.s, edges: hit.edges, start: p, orig: JSON.parse(JSON.stringify(hit.s)), ob, moved: false };
     return;
   }
   const sub = state.tool === 'erase' || e.altKey;
@@ -433,15 +503,15 @@ function startGesture(e, p) {
 function moveGesture(e, p) {
   const g = drag;
   if (g.kind === 'edit') {
-    const dx = p.x - g.start.x, dy = p.y - g.start.y, o = g.orig, s = g.s;
-    if (g.edges === 'move') Object.assign(s, { x1: o.x1 + dx, y1: o.y1 + dy, x2: o.x2 + dx, y2: o.y2 + dy });
+    const dx = p.x - g.start.x, dy = p.y - g.start.y, ob = g.ob, nb = { ...ob };
+    if (g.edges === 'move') Object.assign(nb, { x1: ob.x1 + dx, y1: ob.y1 + dy, x2: ob.x2 + dx, y2: ob.y2 + dy });
     else {
-      Object.assign(s, o);
-      if (g.edges.includes('l')) s.x1 = o.x1 + dx;
-      if (g.edges.includes('r')) s.x2 = o.x2 + dx;
-      if (g.edges.includes('t')) s.y1 = o.y1 + dy;
-      if (g.edges.includes('b')) s.y2 = o.y2 + dy;
+      if (g.edges.includes('l')) nb.x1 = ob.x1 + dx;
+      if (g.edges.includes('r')) nb.x2 = ob.x2 + dx;
+      if (g.edges.includes('t')) nb.y1 = ob.y1 + dy;
+      if (g.edges.includes('b')) nb.y2 = ob.y2 + dy;
     }
+    fitShape(g.s, g.orig, ob, nb);
     g.moved = g.moved || dx !== 0 || dy !== 0;
     maskDirty = true;
     return;
@@ -457,20 +527,17 @@ function endGesture() {
   drag = null;
   let changed = true;
   if (g.kind === 'edit') {
-    Object.assign(g.s, norm(g.s));                   // edges may have been dragged past each other
+    if (isBox(g.s)) Object.assign(g.s, norm(g.s));   // edges may have been dragged past each other
     changed = g.moved;
-  } else if (isBox(g.s)) {
-    const b = norm(g.s);
-    changed = b.x2 - b.x1 >= 2 && b.y2 - b.y1 >= 2;
-    if (changed) { Object.assign(g.s, b); selected = g.s; }
+  } else if (g.s.type !== 'stroke') {
+    const b = bbox(g.s);
+    changed = b.x2 - b.x1 >= 2 && b.y2 - b.y1 >= 2 && (isBox(g.s) || g.s.pts.length >= 3);
+    if (changed) { if (isBox(g.s)) Object.assign(g.s, b); selected = g.s; }
     else {
-      // a click without a drag: select the shape under it instead of drawing
+      // a click without a drag: select the area under it instead of drawing
       shapes.pop();
       selected = topShapeAt(g.start);
     }
-  } else if (g.s.type === 'lasso') {
-    changed = g.s.pts.length >= 3;
-    if (!changed) shapes.pop();
   }
   if (!changed) undoStack.pop();
   maskDirty = true; overlayDirty = true;
@@ -621,7 +688,7 @@ function bindUI() {
     const p = toImage(e);
     if (state.tool !== 'band') { hover = p; overlayDirty = true; }
     if (!canvas.hasPointerCapture(e.pointerId)) {
-      const h = shapeTool() ? hitTest(p) : null;
+      const h = editTool() ? hitTest(p) : null;
       if (h?.s !== hoverHit?.s || h?.edges !== hoverHit?.edges) { hoverHit = h; updateCursor(); }
       return;
     }
@@ -656,7 +723,7 @@ function bindUI() {
       case 'l': setTool('lasso'); break;
       case 'e': setTool('erase'); break;
       case 'escape': if (selected) { selected = null; overlayDirty = true; } else setTool('band'); break;
-      case 'delete': case 'backspace': if (shapeTool()) { e.preventDefault(); deleteSelected(); } break;
+      case 'delete': case 'backspace': if (editTool()) { e.preventDefault(); deleteSelected(); } break;
       case '[': setBrush(state.brush * 0.8); break;
       case ']': setBrush(state.brush * 1.25); break;
       case 'i': state.invert = !state.invert; $('invert').checked = state.invert; if (mask) rebuildGate(); break;
