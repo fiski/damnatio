@@ -61,12 +61,11 @@ function setup() {
   overlay.setAttribute('aria-hidden', 'true');
   $('stage').appendChild(overlay);
   overlayCtx = overlay.getContext('2d');
+  buildSamplePicker();
   bindUI();
   syncUI();
   noLoop();                                          // start the loop once an image is in
-  loadNative(window.SAMPLE_IMAGE, useImage, () => {
-    $('source').textContent = "Couldn't load the sample image. Upload one to start.";
-  });
+  loadSample(0);
 }
 
 // ---------- image loading ----------
@@ -80,14 +79,16 @@ function loadNative(url, onOk, onErr) {
   el.src = url;
 }
 
+// Throws (before changing anything) if the browser won't let us read the pixels.
 function useImage(el) {
   const s = Math.min(1, MAX_W / el.naturalWidth, MAX_H / el.naturalHeight);
-  W = Math.round(el.naturalWidth * s); H = Math.round(el.naturalHeight * s);
-  resizeCanvas(W, H);
-
-  const img = createImage(W, H);
-  img.drawingContext.drawImage(el, 0, 0, W, H);
+  const w = Math.round(el.naturalWidth * s), h = Math.round(el.naturalHeight * s);
+  const img = createImage(w, h);
+  img.drawingContext.drawImage(el, 0, 0, w, h);
   img.loadPixels();
+
+  W = w; H = h;
+  resizeCanvas(W, H);
   srcPx = new Uint32Array(img.pixels.slice().buffer);
   outPx = new Uint32Array(W * H);
   srcImg = img;
@@ -97,6 +98,48 @@ function useImage(el) {
   loop();
 }
 
+function loadSample(i) {
+  const list = window.SAMPLES || [];
+  const sample = list[i];
+  if (!sample) return;
+  // the first sample is embedded so it loads from file:// too
+  const url = i === 0 && window.SAMPLE_IMAGE ? window.SAMPLE_IMAGE : sample.file;
+  loadNative(url, el => {
+    try { useImage(el); }
+    catch {
+      $('source').textContent = "This sample can't be read when the page is opened from disk. Use the live site or a local server.";
+      return;
+    }
+    $('source').innerHTML = 'Sample: ' + sample.title;
+    markSample(i);
+  }, () => {
+    $('source').textContent = `Couldn't load ${sample.file}. Check the file name in samples/list.js.`;
+  });
+}
+
+function markSample(i) {
+  document.querySelectorAll('#samples button').forEach((b, k) => b.setAttribute('aria-pressed', k === i));
+}
+
+function buildSamplePicker() {
+  const list = window.SAMPLES || [];
+  const box = $('samples');
+  box.hidden = list.length < 2;
+  list.forEach((sample, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('aria-pressed', 'false');
+    const label = document.createElement('span');
+    label.innerHTML = sample.title;
+    b.title = b.ariaLabel = label.textContent;
+    const img = document.createElement('img');
+    img.src = sample.file; img.alt = ''; img.loading = 'lazy';
+    b.appendChild(img);
+    b.addEventListener('click', () => loadSample(i));
+    box.appendChild(b);
+  });
+}
+
 function loadFile(file) {
   if (!file || !file.type.startsWith('image/')) return;
   const url = URL.createObjectURL(file);
@@ -104,6 +147,7 @@ function loadFile(file) {
     useImage(el);
     URL.revokeObjectURL(url);
     $('source').textContent = file.name;
+    markSample(-1);
   }, () => {
     URL.revokeObjectURL(url);
     $('source').textContent = `Couldn't read ${file.name}. Try a PNG, JPEG or WebP.`;

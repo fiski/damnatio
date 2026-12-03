@@ -96,6 +96,11 @@
   .tools button { padding: 9px 4px; }
   .tools button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 
+  .samples { display: grid; grid-template-columns: repeat(auto-fill, 52px); gap: 6px; }
+  .samples button { padding: 0; width: 52px; height: 52px; overflow: hidden; background: #0d0a08; }
+  .samples img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .samples button[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+
   .file-btn { display: block; text-align: center; position: relative; }
   .file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
   .hint { margin: 0; color: var(--muted); font-size: 12px; }
@@ -111,8 +116,9 @@
     <section class="stage">
       <div class="canvas-box" id="stage"></div>
       <div class="caption">
-        <span id="source">Sample: plate from <em>Travels in the Air</em> (1871)</span>
+        <span id="source">Loading sample</span>
       </div>
+      <div class="samples" id="samples" role="group" aria-label="Sample images"></div>
     </section>
 
     <aside class="panel" aria-label="Controls">
@@ -189,4 +195,5 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
 <script src="sample-image.js"></script>
+<script src="samples/list.js"></script>
 <script src="sketch.js"></script>
