@@ -594,8 +594,9 @@ function updateCursor() {
 function renderOverlay() {
   overlayCtx.clearRect(0, 0, W, H);
   if (state.showOriginal) return;
-  const drawing = state.tool !== 'band';
-  if (maskCount && (state.showMask || drawing)) overlayCtx.putImageData(overlayImg, 0, 0);
+  // hidden areas still show while a drag is in progress, so you can see what you draw
+  const show = state.showMask || !!drag;
+  if (maskCount && show) overlayCtx.putImageData(overlayImg, 0, 0);
 
   const px = screenScale();
   const ctx = overlayCtx;
@@ -603,7 +604,7 @@ function renderOverlay() {
   ctx.lineCap = ctx.lineJoin = 'round';
 
   // in the edit tools, outline every rectangle, ellipse and lasso so they can be found
-  if (editTool()) {
+  if (show && editTool()) {
     for (const s of shapes) {
       if (s.type === 'stroke') continue;
       const hot = s === selected || s === hoverHit?.s || s === drag?.s;
