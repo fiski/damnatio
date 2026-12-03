@@ -12,6 +12,9 @@
 // Lines can also follow a p5 noise() flow field instead of running straight,
 // and spans can be broken up further at edges (Sobel) or at random lengths.
 // The source can be a live camera (p5 createCapture), and saveGif() records the drift.
+//
+// Keyframes snapshot most settings. With two or more, playback eases from key to key
+// in a loop instead of the sine drift: numbers glide, switches flip halfway between keys.
 
 const MAX_W = 1000, MAX_H = 800;      // downscale big images to keep it realtime
 const MODES = ['brightness', 'hue', 'saturation', 'red', 'green', 'blue'];
@@ -64,6 +67,12 @@ let edgeMag = null, edgeVersion = -1;   // Uint8Array: Sobel edge strength per p
 let cam = null, camReady = false, camTime = -1, camTimer = 0;
 let recording = false;
 
+// Keyframes: snapshots of the settings below, played in a loop.
+const KEY_NUM = ['lo', 'hi', 'angle', 'curl', 'scale', 'edge', 'length'];   // eased between keys
+const KEY_SET = ['mode', 'reverse', 'path', 'breaks', 'seed'];             // switch halfway
+const MAX_KEYS = 16;
+let keyframes = [], curKey = -1;
+
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const state = {
   angle: 90, reverse: false, mode: 0,
@@ -72,6 +81,7 @@ const state = {
   path: 'straight', curl: 40, scale: 160, seed: 1,
   breaks: 'none', edge: 50, length: 60,
   tool: 'band', brush: 40, invert: false, showMask: true,
+  step: 2,                                           // seconds from one key to the next
 };
 
 const $ = id => document.getElementById(id);
@@ -998,14 +1008,17 @@ function fileBase() {
 
 // Record a few seconds of the drifting sort with p5's saveGif(). It redraws frame by frame
 // at GIF_FPS, so draw() advances time by a fixed step while recording.
+// With keyframes it records exactly one loop through them, so the GIF loops cleanly.
 async function recordGif() {
   if (!srcPx || recording) return;
   recording = true;
   if (state.auto) state.paused = false;
+  const loop = state.auto && keyframes.length >= 2;
+  if (loop) state.t = 0;
   syncUI();
   frameRate(GIF_FPS);
   try {
-    await saveGif(`${fileBase()}-sorted`, GIF_SECONDS, { silent: true });
+    await saveGif(`${fileBase()}-sorted`, gifSeconds(), { silent: true });
   } finally {
     frameRate(60);
     recording = false;
@@ -1021,10 +1034,13 @@ function draw() {
   if (cam && camReady) updateCamera();
   if (!state.paused && state.auto) {
     state.t += recording ? 1 / GIF_FPS : deltaTime / 1000;
-    const t = state.t;
-    state.lo = Math.round(30 + 120 * (0.5 + 0.5 * Math.sin(t * 0.7)));
-    state.hi = Math.round(Math.min(255, state.lo + 40 + 100 * (0.5 + 0.5 * Math.sin(t * 0.43 + 1))));
-    syncBand();
+    if (keyframes.length >= 2) playKeys();
+    else {
+      const t = state.t;
+      state.lo = Math.round(30 + 120 * (0.5 + 0.5 * Math.sin(t * 0.7)));
+      state.hi = Math.round(Math.min(255, state.lo + 40 + 100 * (0.5 + 0.5 * Math.sin(t * 0.43 + 1))));
+      syncBand();
+    }
   }
   if (maskDirty) { maskDirty = false; rebuildMask(); }
   if (overlayDirty) { overlayDirty = false; renderOverlay(); }
@@ -1046,6 +1062,95 @@ function draw() {
   new Uint32Array(pixels.buffer).set(outPx);
   updatePixels();
   updateReadout();
+}
+
+// ---------- keyframes ----------
+
+const keySnapshot = () => Object.fromEntries([...KEY_NUM, ...KEY_SET].map(k => [k, state[k]]));
+const keysPlaying = () => keyframes.length >= 2 && state.auto && !state.paused;
+const gifSeconds = () => (state.auto && keyframes.length >= 2 ? keyframes.length * state.step : GIF_SECONDS);
+
+// Set the state between key a (e = 0) and key b (e = 1). The angle takes the short way round.
+function blendKeys(a, b, e) {
+  const prevMode = state.mode;
+  for (const k of KEY_NUM) state[k] = Math.round(a[k] + (b[k] - a[k]) * e);
+  const d = ((b.angle - a.angle + 270) % 180) - 90;
+  state.angle = ((Math.round(a.angle + d * e) % 180) + 180) % 180;
+  const s = e < 0.5 ? a : b;
+  for (const k of KEY_SET) state[k] = s[k];
+  if (state.mode !== prevMode && srcImg) computeKeys();
+}
+
+function playKeys() {
+  const n = keyframes.length, u = (state.t / state.step) % n;
+  const i = Math.floor(u), f = u - i, e = f * f * (3 - 2 * f);   // smoothstep: settles on each key
+  blendKeys(keyframes[i], keyframes[(i + 1) % n], e);
+  curKey = f < 0.5 ? i : (i + 1) % n;
+  syncUI();
+}
+
+// Stop on a key so it can be edited; Play carries on from it.
+function selectKey(i) {
+  curKey = i;
+  if (i < 0) return syncUI();
+  blendKeys(keyframes[i], keyframes[i], 0);
+  state.auto = true; state.paused = true;
+  state.t = i * state.step;
+  syncUI();
+}
+
+function addKey() {
+  if (keyframes.length >= MAX_KEYS) return;
+  const at = curKey < 0 ? keyframes.length : curKey + 1;
+  keyframes.splice(at, 0, keySnapshot());
+  selectKey(at);
+}
+
+function updateKey() {
+  if (curKey < 0) return;
+  keyframes[curKey] = keySnapshot();
+  selectKey(curKey);
+}
+
+function deleteKey() {
+  if (curKey < 0) return;
+  keyframes.splice(curKey, 1);
+  selectKey(Math.min(curKey, keyframes.length - 1));
+}
+
+function setStep(s) {
+  const next = Math.max(0.5, Math.min(8, s));
+  state.t *= next / state.step;                      // keep the place in the loop
+  state.step = next;
+  syncUI();
+}
+
+// Editing a keyed setting while keys play would be overwritten next frame, so pause first.
+function holdKeys() {
+  if (keysPlaying()) { state.paused = true; syncUI(); }
+}
+
+function renderKeys() {
+  const box = $('keys'), n = keyframes.length;
+  if (box.children.length !== n) {
+    box.replaceChildren(...keyframes.map((_, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = i + 1;
+      b.setAttribute('aria-label', `Key ${i + 1}`);
+      b.addEventListener('click', () => selectKey(i));
+      return b;
+    }));
+  }
+  [...box.children].forEach((b, i) => b.setAttribute('aria-pressed', i === curKey));
+  $('keyAdd').disabled = n >= MAX_KEYS;
+  $('keyUpdate').disabled = $('keyDelete').disabled = curKey < 0;
+  $('stepRow').hidden = n < 2;
+  $('step').value = Math.round(state.step * 10); $('stepOut').textContent = state.step.toFixed(1) + 's';
+  $('keyHint').textContent =
+    n === 0 ? 'Set things up and press Add key. Two or more keys play in a loop.' :
+    n === 1 ? 'Change something and add one more key to start the loop.' :
+    'Keys play in a loop. Click one to stop on it, edit, then Update.';
 }
 
 // ---------- UI ----------
@@ -1102,6 +1207,14 @@ function bindUI() {
   $('lo').addEventListener('input', e => setBand(+e.target.value, state.hi));
   $('hi').addEventListener('input', e => setBand(state.lo, +e.target.value));
   $('auto').addEventListener('change', e => { state.auto = e.target.checked; if (state.auto) state.paused = false; syncUI(); });
+
+  $('keyAdd').addEventListener('click', addKey);
+  $('keyUpdate').addEventListener('click', updateKey);
+  $('keyDelete').addEventListener('click', deleteKey);
+  $('step').addEventListener('input', e => setStep(+e.target.value / 10));
+  // Capture phase: pause before the control's own handler changes the setting.
+  const keyed = '[data-mode], [data-dir], [data-path], [data-breaks], [data-rev], .reseed, #angle, #curl, #scale, #edge, #length';
+  ['click', 'input'].forEach(ev => document.addEventListener(ev, e => { if (e.target.closest?.(keyed)) holdKeys(); }, true));
 
   $('brush').addEventListener('input', e => setBrush(+e.target.value));
   $('invert').addEventListener('change', e => { state.invert = e.target.checked; if (mask) rebuildGate(); });
@@ -1161,7 +1274,9 @@ function bindUI() {
     if ((e.ctrlKey || e.metaKey) && key === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
     if ((e.ctrlKey || e.metaKey) && key === 's') { e.preventDefault(); downloadPNG(); return; }
     if (e.target.closest('input, button, select, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
+    if ('vfxn,.rm'.includes(key)) holdKeys();
     switch (key) {
+      case 'a': addKey(); break;
       case ' ': e.preventDefault(); togglePause(); break;
       case 'v': setAngle(state.angle === 90 ? 0 : 90); break;
       case 'f': state.path = state.path === 'flow' ? 'straight' : 'flow'; syncUI(); break;
@@ -1230,6 +1345,7 @@ function syncUI() {
   $('camera').classList.toggle('active', !!cam);
   $('gif').disabled = recording || !srcPx;
   $('gif').textContent = recording ? 'Recording' : 'Record GIF';
+  $('gif').title = `Records a ${+gifSeconds().toFixed(1)} second GIF`;
   document.querySelectorAll('[data-rev]').forEach(b => b.setAttribute('aria-pressed', (b.dataset.rev === '1') === state.reverse));
   document.querySelectorAll('[data-tool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === state.tool));
   $('auto').checked = state.auto;
@@ -1238,6 +1354,7 @@ function syncUI() {
   $('brush').value = state.brush; $('brushOut').textContent = state.brush;
   $('toolHint').textContent = TOOL_HINTS[state.tool];
   updateCursor();
+  renderKeys();
   syncBand();
 }
 
@@ -1256,6 +1373,7 @@ function updateReadout() {
     `band <b>${state.lo} to ${state.hi}</b> ${MODES[state.mode]}<br>` +
     `angle <b>${state.angle}°</b> ${state.path === 'flow' ? 'flow' : 'straight'}, passes baked <b>${baked}</b><br>` +
     `breaks <b>${state.breaks === 'none' ? 'none' : state.breaks === 'edges' ? 'at edges' : 'random'}</b>, lines <b>${paths ? paths.starts.length - 1 : 0}</b><br>` +
+    `keys <b>${keyframes.length || 'none'}</b>${keyframes.length >= 2 ? `, ${state.step.toFixed(1)}s each` : ''}<br>` +
     `areas <b>${maskCount ? share.toFixed(1) + '%' : 'none, whole image'}</b><br>` +
     `sort <b>${lastSortMs.toFixed(1)} ms</b> per frame`;
 }

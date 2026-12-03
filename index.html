@@ -98,6 +98,11 @@
   .check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
   .check input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
 
+  .keys { display: flex; flex-wrap: wrap; gap: 4px; }
+  .keys:empty { display: none; }
+  .keys button { min-width: 32px; padding: 7px 8px; font-variant-numeric: tabular-nums; }
+  .keys button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+
   [hidden] { display: none !important; }
   #overlay { position: absolute; inset: 0; width: 100% !important; height: 100% !important; max-height: none; pointer-events: none; }
   .tools { display: grid; gap: 4px; }
@@ -185,6 +190,18 @@
       </div>
 
       <div class="group">
+        <span class="label">Keyframes</span>
+        <div class="keys" id="keys" role="group" aria-label="Keyframes"></div>
+        <div class="row">
+          <button id="keyAdd" type="button">Add key</button>
+          <button id="keyUpdate" type="button" disabled>Update</button>
+          <button id="keyDelete" type="button" disabled>Delete</button>
+        </div>
+        <label class="slider" id="stepRow" hidden><span>Step</span><input id="step" type="range" min="5" max="80" value="20"><output id="stepOut">2.0s</output></label>
+        <p class="hint" id="keyHint"></p>
+      </div>
+
+      <div class="group">
         <span class="label">Break spans</span>
         <div class="seg" role="group" aria-label="Break spans">
           <button type="button" data-breaks="none" aria-pressed="true">None</button>
@@ -248,7 +265,7 @@
       </div>
 
       <div class="readout" id="readout">Loading</div>
-      <p class="hint"><kbd>Space</kbd> pause, <kbd>V</kbd> columns or rows, <kbd>,</kbd> <kbd>.</kbd> angle, <kbd>F</kbd> flow, <kbd>X</kbd> breaks, <kbd>N</kbd> new seed, <kbd>K</kbd> bake, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>G</kbd> GIF, <kbd>C</kbd> camera, <kbd>M</kbd> key, <kbd>R</kbd> order, hold <kbd>O</kbd> original, <kbd>B</kbd> brush, <kbd>L</kbd> lasso, <kbd>E</kbd> erase, <kbd>Del</kbd> remove shape, <kbd>Esc</kbd> deselect or band tool, <kbd>[</kbd> <kbd>]</kbd> brush size, <kbd>I</kbd> invert, <kbd>Ctrl Z</kbd> undo</p>
+      <p class="hint"><kbd>Space</kbd> pause, <kbd>V</kbd> columns or rows, <kbd>,</kbd> <kbd>.</kbd> angle, <kbd>F</kbd> flow, <kbd>X</kbd> breaks, <kbd>N</kbd> new seed, <kbd>K</kbd> bake, <kbd>A</kbd> add key, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>G</kbd> GIF, <kbd>C</kbd> camera, <kbd>M</kbd> key, <kbd>R</kbd> order, hold <kbd>O</kbd> original, <kbd>B</kbd> brush, <kbd>L</kbd> lasso, <kbd>E</kbd> erase, <kbd>Del</kbd> remove shape, <kbd>Esc</kbd> deselect or band tool, <kbd>[</kbd> <kbd>]</kbd> brush size, <kbd>I</kbd> invert, <kbd>Ctrl Z</kbd> undo</p>
     </aside>
     </div>
   </div>
