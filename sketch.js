@@ -1,8 +1,10 @@
 // Animated threshold pixel sorter.
 //
 // Pixels whose sort key (brightness / hue / saturation) falls inside a
-// [lo, hi] band form contiguous "spans" along each column or row; each span
-// gets sorted by key. Moving the band over time makes the sort breathe.
+// [lo, hi] band form contiguous "spans" along straight lines at the chosen
+// angle (90 is columns, 0 is rows); each span gets sorted by key. Moving the
+// band over time makes the sort breathe. "Bake" keeps the current result as
+// the new source so further passes stack on top of it.
 //
 // Drawn areas (brush, lasso, rectangle, ellipse) form a mask: when any area
 // exists, only pixels inside it (or outside it, when inverted) can join a span.
@@ -28,7 +30,10 @@ const TOOL_HINTS = {
 
 let W, H;
 let srcImg;
-let srcPx;          // Uint32Array: original pixels (RGBA packed)
+let srcPx;          // Uint32Array: pixels being sorted (RGBA packed); baked passes land here
+let origPx;         // Uint32Array: the image as loaded, for compare and reset
+let baked = 0;      // how many passes have been baked into srcPx
+let paths = null;   // pixel indices along each sort line at the current angle
 let outPx;          // Uint32Array: working buffer for the sorted frame
 let keys;           // Uint8Array: sort key (0-255) per pixel
 let imageVersion = 0;
@@ -49,7 +54,7 @@ let undoStack = [];
 
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const state = {
-  vertical: true, reverse: false, mode: 0,
+  angle: 90, reverse: false, mode: 0,
   paused: !!reducedMotion, auto: true, showOriginal: false,
   t: 0, lo: 60, hi: 160,
   tool: 'band', brush: 40, invert: false, showMask: true,
@@ -97,6 +102,8 @@ function useImage(el) {
   W = w; H = h;
   resizeCanvas(W, H, true);                         // true: no synchronous redraw with the old buffers
   srcPx = new Uint32Array(img.pixels.slice().buffer);
+  origPx = srcPx.slice();
+  baked = 0;
   outPx = new Uint32Array(W * H);
   srcImg = img;
   imageVersion++;
@@ -656,11 +663,12 @@ function endGesture() {
 
 // ---------- sorting ----------
 
-// Counting sort of one span: keys are 0-255 so this is O(n), fast enough for realtime.
-function sortSpan(base, stride, from, to) {
+// Counting sort of one span of a line: keys are 0-255 so this is O(n), fast enough for realtime.
+// `P` holds pixel indices in line order; the span is P[from..to).
+function sortSpan(P, from, to) {
   if (to - from < 2) return;
   counts.fill(0);
-  for (let i = from; i < to; i++) counts[keys[base + i * stride]]++;
+  for (let i = from; i < to; i++) counts[keys[P[i]]]++;
   let acc = 0;
   if (state.reverse) {
     for (let k = 255; k >= 0; k--) { const c = counts[k]; counts[k] = acc; acc += c; }
@@ -668,30 +676,104 @@ function sortSpan(base, stride, from, to) {
     for (let k = 0; k < 256; k++) { const c = counts[k]; counts[k] = acc; acc += c; }
   }
   for (let i = from; i < to; i++) {
-    const idx = base + i * stride;
-    const pos = from + counts[keys[idx]]++;
-    outPx[base + pos * stride] = srcPx[idx];
+    const idx = P[i];
+    outPx[P[from + counts[keys[idx]]++]] = srcPx[idx];
   }
+}
+
+// Split the image into parallel straight lines at `angle` degrees (0 = rows left
+// to right, 90 = columns top to bottom). Each pixel lands on exactly one line:
+// along the dominant axis every step moves one pixel, and the other coordinate
+// is a rounded offset that is the same for every line, so lines never overlap.
+function buildPaths(angle) {
+  const rad = angle * Math.PI / 180, c = Math.cos(rad), sn = Math.sin(rad);
+  const horiz = Math.abs(c) >= Math.abs(sn);
+  const len = horiz ? W : H, across = horiz ? H : W;
+  const slope = horiz ? sn / c : c / sn;
+  const off = new Int32Array(len);
+  let omin = 0, omax = 0;
+  for (let t = 0; t < len; t++) {
+    off[t] = Math.round(t * slope);
+    if (off[t] < omin) omin = off[t];
+    if (off[t] > omax) omax = off[t];
+  }
+  const idx = new Int32Array(W * H), starts = [];
+  let n = 0;
+  for (let o = -omax; o <= across - 1 - omin; o++) {
+    const from = n;
+    for (let t = 0; t < len; t++) {
+      const v = o + off[t];
+      if (v < 0 || v >= across) continue;
+      idx[n++] = horiz ? v * W + t : t * W + v;
+    }
+    if (n === from) continue;
+    if (horiz && c < 0) idx.subarray(from, n).reverse();   // keep lines running along the angle
+    starts.push(from);
+  }
+  starts.push(n);
+  paths = { key: `${W}x${H}@${angle}`, idx, starts: Int32Array.from(starts) };
 }
 
 function pixelSort(lo, hi) {
   outPx.set(srcPx);
-  const g = gate;
-  const lines = state.vertical ? W : H;
-  const len = state.vertical ? H : W;
-  const stride = state.vertical ? W : 1;
+  if (!paths || paths.key !== `${W}x${H}@${state.angle}`) buildPaths(state.angle);
+  const g = gate, P = paths.idx, starts = paths.starts;
   const inSpan = idx => { const k = keys[idx]; return k >= lo && k <= hi && (!g || g[idx] === 1); };
-  for (let line = 0; line < lines; line++) {
-    const base = state.vertical ? line : line * W;
-    let i = 0;
-    while (i < len) {
-      if (!inSpan(base + i * stride)) { i++; continue; }
+  for (let l = 0; l < starts.length - 1; l++) {
+    const end = starts[l + 1];
+    let i = starts[l];
+    while (i < end) {
+      if (!inSpan(P[i])) { i++; continue; }
       let j = i + 1;
-      while (j < len && inSpan(base + j * stride)) j++;
-      sortSpan(base, stride, i, j);
+      while (j < end && inSpan(P[j])) j++;
+      sortSpan(P, i, j);
       i = j;
     }
   }
+}
+
+// ---------- passes and export ----------
+
+// Keep the current result as the new source, so the next sort stacks on top of it.
+function bake() {
+  if (!srcPx || state.showOriginal) return;
+  pixelSort(state.lo, state.hi);                     // make sure outPx matches the current settings
+  setSource(outPx);
+  baked++;
+}
+
+function resetImage() {
+  if (!srcPx || !baked) return;
+  setSource(origPx);
+  baked = 0;
+}
+
+function setSource(px) {
+  srcPx.set(px);
+  srcImg.pixels.set(new Uint8Array(srcPx.buffer));   // computeKeys reads srcImg.pixels
+  computeKeys();
+  imageVersion++;
+  syncUI();
+}
+
+function downloadPNG() {
+  if (!srcPx) return;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  const out = ctx.createImageData(W, H);
+  if (!state.showOriginal) pixelSort(state.lo, state.hi);
+  new Uint32Array(out.data.buffer).set(state.showOriginal ? origPx : outPx);
+  ctx.putImageData(out, 0, 0);
+  const base = ($('source').textContent.replace(/^Sample: /, '').replace(/\.[a-z0-9]+$/i, '') || 'image')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'image';
+  c.toBlob(blob => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${base}-sorted.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }, 'image/png');
 }
 
 // ---------- frame loop ----------
@@ -709,12 +791,12 @@ function draw() {
   if (overlayDirty) { overlayDirty = false; renderOverlay(); }
 
   // Only re-sort when something that affects the output changed.
-  const sig = [state.lo, state.hi, state.vertical, state.reverse, state.mode, state.showOriginal, imageVersion, maskVersion].join();
+  const sig = [state.lo, state.hi, state.angle, state.reverse, state.mode, state.showOriginal, imageVersion, maskVersion].join();
   if (sig === lastSignature) return;
   lastSignature = sig;
 
   const t0 = performance.now();
-  if (state.showOriginal) outPx.set(srcPx);
+  if (state.showOriginal) outPx.set(origPx);
   else pixelSort(state.lo, state.hi);
   lastSortMs = performance.now() - t0;
 
@@ -758,7 +840,11 @@ function bindUI() {
   $('play').addEventListener('click', togglePause);
 
   document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => setMode(+b.dataset.mode)));
-  document.querySelectorAll('[data-dir]').forEach(b => b.addEventListener('click', () => { state.vertical = b.dataset.dir === 'v'; syncUI(); }));
+  document.querySelectorAll('[data-dir]').forEach(b => b.addEventListener('click', () => setAngle(b.dataset.dir === 'v' ? 90 : 0)));
+  $('angle').addEventListener('input', e => setAngle(+e.target.value));
+  $('bake').addEventListener('click', bake);
+  $('reset').addEventListener('click', resetImage);
+  $('download').addEventListener('click', downloadPNG);
   document.querySelectorAll('[data-rev]').forEach(b => b.addEventListener('click', () => { state.reverse = b.dataset.rev === '1'; syncUI(); }));
   document.querySelectorAll('[data-tool]').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
 
@@ -822,10 +908,14 @@ function bindUI() {
   window.addEventListener('keydown', e => {
     const key = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && key === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
+    if ((e.ctrlKey || e.metaKey) && key === 's') { e.preventDefault(); downloadPNG(); return; }
     if (e.target.closest('input, button, select, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
     switch (key) {
       case ' ': e.preventDefault(); togglePause(); break;
-      case 'v': state.vertical = !state.vertical; syncUI(); break;
+      case 'v': setAngle(state.angle === 90 ? 0 : 90); break;
+      case 'k': bake(); break;
+      case ',': setAngle(state.angle - 5); break;
+      case '.': setAngle(state.angle + 5); break;
       case 'r': state.reverse = !state.reverse; syncUI(); break;
       case 'm': setMode((state.mode + 1) % MODES.length); break;
       case 'o': setShowOriginal(true); break;
@@ -848,6 +938,11 @@ function togglePause() {
   syncUI();
 }
 
+function setAngle(a) {
+  state.angle = ((Math.round(a) % 180) + 180) % 180;
+  syncUI();
+}
+
 function setMode(m) {
   state.mode = m;
   computeKeys();
@@ -857,7 +952,9 @@ function setMode(m) {
 function syncUI() {
   $('play').textContent = state.auto && !state.paused ? 'Pause' : 'Play';
   document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.mode === state.mode));
-  document.querySelectorAll('[data-dir]').forEach(b => b.setAttribute('aria-pressed', (b.dataset.dir === 'v') === state.vertical));
+  document.querySelectorAll('[data-dir]').forEach(b => b.setAttribute('aria-pressed', state.angle === (b.dataset.dir === 'v' ? 90 : 0)));
+  $('angle').value = state.angle; $('angleOut').textContent = state.angle + '°';
+  $('reset').disabled = !baked;
   document.querySelectorAll('[data-rev]').forEach(b => b.setAttribute('aria-pressed', (b.dataset.rev === '1') === state.reverse));
   document.querySelectorAll('[data-tool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === state.tool));
   $('auto').checked = state.auto;
@@ -882,6 +979,7 @@ function updateReadout() {
   $('readout').innerHTML =
     `image <b>${W} x ${H}</b><br>` +
     `band <b>${state.lo} to ${state.hi}</b> ${MODES[state.mode]}<br>` +
+    `angle <b>${state.angle}°</b>, passes baked <b>${baked}</b><br>` +
     `areas <b>${maskCount ? share.toFixed(1) + '%' : 'none, whole image'}</b><br>` +
     `sort <b>${lastSortMs.toFixed(1)} ms</b> per frame`;
 }
