@@ -75,6 +75,7 @@ const KEY_SET = ['mode', 'reverse', 'path', 'breaks', 'seed'];             // sw
 const MAX_KEYS = 16;
 const KEY_STORE = 'pixel-sorter-keys';
 let keyframes = [], curKey = -1;
+let melting = false, meltT = 0;   // Destroy: bake every frame while held
 
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const state = {
@@ -994,6 +995,30 @@ function bake() {
   baked++;
 }
 
+// Destroy: sort with a fast sweeping band of its own and bake the result straight back in,
+// so each frame sorts the last frame's output and the smear compounds. The user's band is untouched.
+function meltStep() {
+  meltT += deltaTime / 1000;
+  const c = 128 + 100 * Math.sin(meltT * 2.3);
+  const w = 25 + 50 * (0.5 + 0.5 * Math.sin(meltT * 1.7 + 2));
+  pixelSort(Math.max(0, Math.round(c - w)), Math.min(255, Math.round(c + w)));
+  srcPx.set(outPx);
+  srcImg.pixels.set(new Uint8Array(srcPx.buffer));
+  computeKeys();
+  imageVersion++;
+  baked++;
+}
+
+function setMelting(on) {
+  if (on && (!srcPx || recording)) return;
+  if (on === melting) return;
+  melting = on;
+  if (on) stopCamera();
+  $('destroy').classList.toggle('active', on);
+  lastSignature = '';                                // redraw with the normal band when released
+  syncUI();
+}
+
 function resetImage() {
   if (!srcPx || !baked) return;
   setSource(origPx);
@@ -1072,6 +1097,15 @@ function draw() {
   if (maskDirty) { maskDirty = false; rebuildMask(); }
   if (overlayDirty) { overlayDirty = false; renderOverlay(); }
 
+  if (melting && !state.showOriginal && !recording) {
+    const t0 = performance.now();
+    meltStep();
+    lastSortMs = performance.now() - t0;
+    lastSignature = '';
+    blit();
+    return;
+  }
+
   // Only re-sort when something that affects the output changed.
   const sig = [
     state.lo, state.hi, state.angle, state.reverse, state.mode, state.showOriginal, imageVersion, maskVersion,
@@ -1085,7 +1119,10 @@ function draw() {
   if (state.showOriginal) outPx.set(origPx);
   else pixelSort(state.lo, state.hi);
   lastSortMs = performance.now() - t0;
+  blit();
+}
 
+function blit() {
   loadPixels();
   new Uint32Array(pixels.buffer).set(outPx);
   updatePixels();
@@ -1282,6 +1319,12 @@ function bindUI() {
   cmp.addEventListener('pointerdown', e => { e.preventDefault(); setShowOriginal(true); });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => cmp.addEventListener(ev, () => setShowOriginal(false)));
 
+  // Hold-to-destroy
+  const des = $('destroy');
+  des.addEventListener('pointerdown', e => { if (e.button !== 0) return; e.preventDefault(); setMelting(true); });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => des.addEventListener(ev, () => setMelting(false)));
+  window.addEventListener('blur', () => setMelting(false));
+
   // Canvas drag: sets the band (x = low, y = high) or draws areas, depending on the tool
   const canvas = document.querySelector('#stage canvas');
   const toImage = e => {
@@ -1345,6 +1388,7 @@ function bindUI() {
       case 'r': state.reverse = !state.reverse; syncUI(); break;
       case 'm': setMode((state.mode + 1) % MODES.length); break;
       case 'o': setShowOriginal(true); break;
+      case 'd': if (!e.repeat) setMelting(true); break;
       case 'b': setTool('brush'); break;
       case 'l': setTool('lasso'); break;
       case 'e': setTool('erase'); break;
@@ -1355,7 +1399,11 @@ function bindUI() {
       case 'i': state.invert = !state.invert; $('invert').checked = state.invert; if (mask) rebuildGate(); break;
     }
   });
-  window.addEventListener('keyup', e => { if (e.key.toLowerCase() === 'o') setShowOriginal(false); });
+  window.addEventListener('keyup', e => {
+    const key = e.key.toLowerCase();
+    if (key === 'o') setShowOriginal(false);
+    if (key === 'd') setMelting(false);
+  });
 }
 
 function togglePause() {

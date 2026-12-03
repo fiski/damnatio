@@ -13,6 +13,7 @@
     --muted: #a8998a;
     --accent: #eaa45e;
     --accent-ink: #1c130a;
+    --danger: #e0614a;
     --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
     --display: var(--mono);
     --body: var(--mono);
@@ -77,6 +78,9 @@
   #play { background: var(--fg); color: var(--bg); border-color: var(--fg); font-weight: 600; }
   #compare { user-select: none; -webkit-user-select: none; touch-action: none; }
   #compare.active, #camera.active { border-color: var(--accent); color: var(--accent); }
+  #destroy { width: 100%; user-select: none; -webkit-user-select: none; touch-action: none; }
+  #destroy:hover { border-color: var(--danger); }
+  #destroy.active { background: var(--danger); border-color: var(--danger); color: var(--accent-ink); }
 
   /* the band: a strip of the current sort key from 0 to 255, with the selected window cut out */
   .band { position: relative; height: 22px; border-radius: 2px; border: 1px solid var(--line); }
@@ -256,7 +260,8 @@
           <button id="bake" type="button">Bake pass</button>
           <button id="reset" type="button" disabled>Reset image</button>
         </div>
-        <p class="hint">Bake keeps the current result as the new starting image, so the next sort stacks on top of it.</p>
+        <button id="destroy" type="button" title="Hold to keep baking the sort into itself">Hold to destroy</button>
+        <p class="hint">Bake keeps the current result as the new starting image, so the next sort stacks on top of it. Destroy bakes every frame while held, so the image melts further the longer you hold.</p>
       </div>
 
       <div class="group">
@@ -273,7 +278,7 @@
       </div>
 
       <div class="readout" id="readout">Loading</div>
-      <p class="hint"><kbd>Space</kbd> pause, <kbd>V</kbd> columns or rows, <kbd>,</kbd> <kbd>.</kbd> angle, <kbd>F</kbd> line shape, <kbd>X</kbd> breaks, <kbd>N</kbd> new seed, <kbd>K</kbd> bake, <kbd>A</kbd> add key, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>G</kbd> GIF, <kbd>C</kbd> camera, <kbd>M</kbd> key, <kbd>R</kbd> order, hold <kbd>O</kbd> original, <kbd>B</kbd> brush, <kbd>L</kbd> lasso, <kbd>E</kbd> erase, <kbd>Del</kbd> remove shape, <kbd>Esc</kbd> deselect or band tool, <kbd>[</kbd> <kbd>]</kbd> brush size, <kbd>I</kbd> invert, <kbd>Ctrl Z</kbd> undo</p>
+      <p class="hint"><kbd>Space</kbd> pause, <kbd>V</kbd> columns or rows, <kbd>,</kbd> <kbd>.</kbd> angle, <kbd>F</kbd> line shape, <kbd>X</kbd> breaks, <kbd>N</kbd> new seed, <kbd>K</kbd> bake, hold <kbd>D</kbd> destroy, <kbd>A</kbd> add key, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>G</kbd> GIF, <kbd>C</kbd> camera, <kbd>M</kbd> key, <kbd>R</kbd> order, hold <kbd>O</kbd> original, <kbd>B</kbd> brush, <kbd>L</kbd> lasso, <kbd>E</kbd> erase, <kbd>Del</kbd> remove shape, <kbd>Esc</kbd> deselect or band tool, <kbd>[</kbd> <kbd>]</kbd> brush size, <kbd>I</kbd> invert, <kbd>Ctrl Z</kbd> undo</p>
     </aside>
     </div>
   </div>
