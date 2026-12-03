@@ -81,7 +81,10 @@
   #compare { user-select: none; -webkit-user-select: none; touch-action: none; }
   #compare.active, #camera.active { border-color: var(--accent); color: var(--accent); }
   #destroy { width: 100%; user-select: none; -webkit-user-select: none; touch-action: none; background: var(--danger); border-color: var(--danger); color: var(--accent-ink); font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 12px 10px; font-size: 15px; }
-  #destroy img { display: block; pointer-events: none; }
+  #destroy img { display: block; pointer-events: none; transform-origin: 50% 0; }
+  #destroy.active { position: relative; z-index: 5; overflow: visible; }
+  #destroy.active img { filter: url(#melt); animation: sag 2.6s ease-in-out infinite; }
+  @keyframes sag { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(0.92, 1.14); } }
   #destroy:hover { background: var(--danger-hover); border-color: var(--danger-hover); }
   #destroy.active { background: var(--danger-active); border-color: var(--danger-active); }
 
@@ -130,8 +133,17 @@
   .readout b { color: var(--fg); font-weight: 500; }
   kbd { font: 11px var(--mono); border: 1px solid var(--line); border-radius: 2px; padding: 0 4px; color: var(--fg); }
 
-  @media (prefers-reduced-motion: reduce) { button, .panel { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { button, .panel { transition: none; } #destroy.active img { animation: none; } }
 </style>
+
+<!-- Destroy icon melt: noise pulls columns of the icon downward by uneven amounts; sketch.js animates it -->
+<svg width="0" height="0" style="position: absolute" aria-hidden="true" focusable="false">
+  <filter id="melt" x="-20%" y="-10%" width="140%" height="400%" color-interpolation-filters="sRGB">
+    <feTurbulence id="meltNoise" type="fractalNoise" baseFrequency="0.16 0.02" numOctaves="2" seed="3" result="noise"/>
+    <feColorMatrix in="noise" type="matrix" values="0 0 0 0 0.5  0 0.6 0 0 -0.1  0 0 0 0 0  0 0 0 0 1" result="drip"/>
+    <feDisplacementMap id="meltMap" in="SourceGraphic" in2="drip" scale="0" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+</svg>
 
 <div class="wrap">
   <div class="app">

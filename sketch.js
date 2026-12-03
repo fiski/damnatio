@@ -1103,6 +1103,15 @@ function destroyStep(dt) {
   if (!baked++) syncUI();                            // enable Reset image on the first hit
 }
 
+// Melt the Destroy button icon while destroying: the drip noise drifts over time and
+// pulls harder as the decay level rises.
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+function meltIcon() {
+  const t = reduceMotion.matches ? 0 : millis() / 1000;
+  $('meltNoise').setAttribute('baseFrequency', `${(0.16 + 0.03 * Math.sin(t * 0.9)).toFixed(4)} ${(0.02 + 0.012 * Math.sin(t * 1.7)).toFixed(4)}`);
+  $('meltMap').setAttribute('scale', (16 + 110 * decayLevel()).toFixed(1));
+}
+
 function setDestroying(on) {
   if (on && !srcPx) return;
   destroying = on;
@@ -1190,6 +1199,7 @@ function draw() {
   if (overlayDirty) { overlayDirty = false; renderOverlay(); }
 
   if (destroying && !state.showOriginal) destroyStep(recording ? 1 / GIF_FPS : deltaTime / 1000);
+  if (destroying) meltIcon();
 
   // Only re-sort when something that affects the output changed.
   const sig = [
