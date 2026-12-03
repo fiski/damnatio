@@ -21,6 +21,10 @@
 // Spans can be ordered by a different key than the one that picks them (Order by),
 // flipped per span (alternate or random), and each colour channel can sort along
 // its own angle (Split). An area can carry its own angle, overriding the global one.
+//
+// A gradient (like a graduated filter) shifts every sort key by Shift on the side where
+// it starts, fading to nothing where it ends, so the sort thins out or grows across the
+// picture instead of stopping at a hard edge. Its position and Shift can be keyframed.
 
 const MAX_W = 1000, MAX_H = 800;      // downscale big images to keep it realtime
 const MODES = ['brightness', 'hue', 'saturation', 'red', 'green', 'blue'];
@@ -40,6 +44,7 @@ const TOOL_HINTS = {
   rect: 'Drag to make a rectangle. A rectangle is a box shape. Pull the edges to change it. Hold Shift for a square, which is a box with equal sides. Alt cuts a hole. Delete makes it go away.',
   ellipse: 'Drag to make an ellipse. That is a fancy word for a squished circle. Hold Shift for a real circle. Alt cuts a hole. Delete makes it go away.',
   erase: 'This is the eraser. It erases. That is what erasers do.',
+  grad: 'Drag across the picture. Where you start, every pixel gets pushed up or down by Shift. Where you let go, nothing happens. In between it fades, like a sunset. Drag the dots to change it, or the middle to move it. Shift key keeps it straight.',
 };
 
 let W, H;
@@ -74,11 +79,14 @@ let undoStack = [];
 let brk = null, brkKey = '';
 let edgeMag = null, edgeVersion = -1;   // Uint8Array: Sobel edge strength per pixel
 
+// Gradient: Int16Array added to the sort key per pixel, or null when there is no gradient.
+let shift = null, shiftSig = '';
+
 let cam = null, camReady = false, camTime = -1, camTimer = 0;
 let recording = false;
 
 // Keyframes: snapshots of the settings below, played in a loop.
-const KEY_NUM = ['lo', 'hi', 'angle', 'curl', 'scale', 'edge', 'length', 'amp', 'waves', 'wnoise', 'speed', 'split'];   // eased between keys
+const KEY_NUM = ['lo', 'hi', 'angle', 'curl', 'scale', 'edge', 'length', 'amp', 'waves', 'wnoise', 'speed', 'split', 'gamt', 'gx1', 'gy1', 'gx2', 'gy2'];   // eased between keys
 const KEY_SET = ['mode', 'reverse', 'path', 'breaks', 'seed', 'sortBy', 'spanDir'];       // switch halfway
 const MAX_KEYS = 16;
 const KEY_STORE = 'pixel-sorter-keys';
@@ -98,6 +106,8 @@ const state = {
   tool: 'band', brush: 40, invert: false, showMask: true,
   step: 2,                                           // seconds from one key to the next
   rate: 30,                                          // Destroy and Repentance speed; 30 is the base pace
+  grad: false, gamt: 80,                             // gradient on, and how far it shifts keys at its start
+  gx1: 500, gy1: 200, gx2: 500, gy2: 600,            // gradient start (full shift) and end (none), in thousandths of the image
 };
 
 const $ = id => document.getElementById(id);
@@ -630,7 +640,7 @@ function hitTest(p) {
   return null;
 }
 
-const CURSORS = { l: 'ew-resize', r: 'ew-resize', t: 'ns-resize', b: 'ns-resize', lt: 'nwse-resize', rb: 'nwse-resize', rt: 'nesw-resize', lb: 'nesw-resize', move: 'move' };
+const CURSORS = { l: 'ew-resize', r: 'ew-resize', t: 'ns-resize', b: 'ns-resize', lt: 'nwse-resize', rb: 'nwse-resize', rt: 'nesw-resize', lb: 'nesw-resize', move: 'move', p1: 'grab', p2: 'grab' };
 
 function updateCursor() {
   const canvas = document.querySelector('#stage canvas');
@@ -638,6 +648,7 @@ function updateCursor() {
   let c = state.tool === 'move' ? 'default' : 'crosshair';
   if (state.tool === 'brush' || state.tool === 'erase') c = 'none';
   else if (drag?.kind === 'edit') c = CURSORS[drag.edges];
+  else if (drag?.kind === 'grad') c = drag.edges === 'move' ? 'move' : 'grabbing';
   else if (hoverHit) c = CURSORS[hoverHit.edges];
   canvas.style.cursor = c;
 }
@@ -693,6 +704,8 @@ function renderOverlay() {
     }
   }
 
+  if (show && state.grad && state.tool === 'grad') drawGrad(ctx, px);
+
   // lasso in progress: dashed outline that previews the closing edge
   if (drag?.kind === 'new' && drag.s.type === 'lasso' && drag.s.pts.length > 1) {
     ctx.lineWidth = 1.5 * px;
@@ -710,6 +723,37 @@ function renderOverlay() {
   }
   ctx.restore();
   syncAreaUI();
+}
+
+// Start, middle and end lines of the gradient, the dots that move its ends, and its Shift.
+function drawGrad(ctx, px) {
+  const g = gradPx(), dx = g.x2 - g.x1, dy = g.y2 - g.y1, len = Math.hypot(dx, dy);
+  const lx = len ? -dy / len : 1, ly = len ? dx / len : 0, L = W + H;
+  const mx = (g.x1 + g.x2) / 2, my = (g.y1 + g.y2) / 2;
+  const line = (x, y, w, color, dash) => {
+    ctx.beginPath(); ctx.moveTo(x - lx * L, y - ly * L); ctx.lineTo(x + lx * L, y + ly * L);
+    ctx.setLineDash([]); ctx.lineWidth = (w + 2) * px; ctx.strokeStyle = 'rgba(13, 10, 8, .55)'; ctx.stroke();
+    ctx.setLineDash(dash.map(d => d * px)); ctx.lineWidth = w * px; ctx.strokeStyle = color; ctx.stroke();
+  };
+  line(g.x1, g.y1, 2, AREA.color, []);
+  line(mx, my, 1, AREA.faint, [2, 4]);
+  line(g.x2, g.y2, 1.5, AREA.light, [6, 4]);
+  ctx.setLineDash([]);
+  const hot = e => (drag?.kind === 'grad' ? drag.edges : hoverHit?.edges) === e;
+  const dot = (x, y, r, fill) => {
+    ctx.beginPath(); ctx.arc(x, y, r * px, 0, Math.PI * 2);
+    ctx.fillStyle = fill; ctx.fill();
+    ctx.lineWidth = 1.5 * px; ctx.strokeStyle = 'rgba(13, 10, 8, .85)'; ctx.stroke();
+  };
+  dot(g.x1, g.y1, hot('p1') ? 6 : 5, AREA.color);
+  dot(g.x2, g.y2, hot('p2') ? 6 : 5, AREA.light);
+  dot(mx, my, hot('move') ? 4.5 : 3.5, hot('move') ? AREA.color : AREA.light);
+  const label = (state.gamt > 0 ? '+' : '') + state.gamt;
+  ctx.font = `600 ${12 * px}px system-ui, sans-serif`;
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 3 * px; ctx.strokeStyle = 'rgba(13, 10, 8, .8)';
+  ctx.strokeText(label, g.x1 + 10 * px, g.y1 - 10 * px);
+  ctx.fillStyle = AREA.color; ctx.fillText(label, g.x1 + 10 * px, g.y1 - 10 * px);
 }
 
 // The selected area's own angle, shown while it can be edited.
@@ -733,8 +777,10 @@ function setAreaAngle(a) {
 }
 
 // Undo snapshots the whole shape list; shapes are small (points and boxes).
+const gradState = () => ({ grad: state.grad, gx1: state.gx1, gy1: state.gy1, gx2: state.gx2, gy2: state.gy2 });
+
 function snapshot() {
-  undoStack.push({ shapes: JSON.parse(JSON.stringify(shapes)), sel: selected ? shapes.indexOf(selected) : -1 });
+  undoStack.push({ shapes: JSON.parse(JSON.stringify(shapes)), sel: selected ? shapes.indexOf(selected) : -1, grad: gradState() });
   if (undoStack.length > UNDO_LIMIT) undoStack.shift();
 }
 
@@ -744,15 +790,19 @@ function undo() {
   if (!snap) return;
   shapes = snap.shapes;
   selected = shapes[snap.sel] || null;
+  Object.assign(state, snap.grad);
+  syncUI();
   hoverHit = null;
   maskDirty = true; overlayDirty = true;
 }
 
 function clearAreas() {
-  if (!maskCtx || !shapes.length) return;
+  if (!maskCtx || (!shapes.length && !state.grad)) return;
   snapshot();
   shapes = []; selected = null; hoverHit = null;
+  state.grad = false;
   maskDirty = true;
+  syncUI();
 }
 
 function deleteSelected() {
@@ -785,7 +835,95 @@ function fitShape(s, o, ob, nb) {
   s.pts = o.pts.map(p => ({ x: fx(p.x), y: fy(p.y) }));
 }
 
+// ---------- gradient ----------
+//
+// The gradient runs from its start point (full Shift) to its end point (no shift).
+// Past the start the whole Shift applies, past the end nothing does. It shows as three
+// lines across the picture, square to the drag: start, middle and end.
+
+const gradPx = () => ({ x1: state.gx1 * W / 1000, y1: state.gy1 * H / 1000, x2: state.gx2 * W / 1000, y2: state.gy2 * H / 1000 });
+
+function setGradPx(a, b) {
+  state.gx1 = a.x / W * 1000; state.gy1 = a.y / H * 1000;
+  state.gx2 = b.x / W * 1000; state.gy2 = b.y / H * 1000;
+}
+
+// What a press at p grabs: an end dot, or the middle (to move it all).
+function gradHit(p) {
+  if (!state.grad) return null;
+  const g = gradPx(), tol = 9 * screenScale();
+  if (Math.hypot(p.x - g.x1, p.y - g.y1) < tol) return { edges: 'p1' };
+  if (Math.hypot(p.x - g.x2, p.y - g.y2) < tol) return { edges: 'p2' };
+  const mx = (g.x1 + g.x2) / 2, my = (g.y1 + g.y2) / 2, dx = g.x2 - g.x1, dy = g.y2 - g.y1, len = Math.hypot(dx, dy);
+  if (Math.hypot(p.x - mx, p.y - my) < tol * 1.5) return { edges: 'move' };
+  if (len && Math.abs((p.x - mx) * dx + (p.y - my) * dy) / len < tol / 2) return { edges: 'move' };
+  return null;
+}
+
+function removeGrad() {
+  if (!state.grad) return;
+  snapshot();
+  state.grad = false;
+  hoverHit = null; overlayDirty = true;
+  syncUI();
+}
+
+function startGrad(e, p) {
+  holdKeys();
+  const hit = gradHit(p);
+  snapshot();
+  if (!hit) { state.grad = true; setGradPx(p, p); }
+  drag = { kind: 'grad', edges: hit ? hit.edges : 'p2', isNew: !hit, start: p, orig: gradPx(), moved: false };
+  overlayDirty = true;
+  syncUI();
+}
+
+function moveGrad(e, p) {
+  const g = drag, dx = p.x - g.start.x, dy = p.y - g.start.y, o = g.orig;
+  const a = { x: o.x1, y: o.y1 }, b = { x: o.x2, y: o.y2 };
+  if (g.edges !== 'p2') { a.x += dx; a.y += dy; }
+  if (g.edges !== 'p1') { b.x += dx; b.y += dy; }
+  if (e.shiftKey && g.edges !== 'move') {           // snap the dragged dot to 45 degree steps
+    const [m, f] = g.edges === 'p1' ? [a, b] : [b, a];
+    const len = Math.hypot(m.x - f.x, m.y - f.y), q = Math.PI / 4;
+    const ang = Math.round(Math.atan2(m.y - f.y, m.x - f.x) / q) * q;
+    m.x = f.x + Math.cos(ang) * len; m.y = f.y + Math.sin(ang) * len;
+  }
+  setGradPx(a, b);
+  g.moved = g.moved || dx !== 0 || dy !== 0;
+  overlayDirty = true;
+}
+
+function endGrad() {
+  const g = drag;
+  drag = null;
+  if (!g.moved) {
+    const snap = undoStack.pop();
+    if (g.isNew) Object.assign(state, snap.grad);   // a click without a drag places nothing
+  }
+  overlayDirty = true;
+  syncUI();
+}
+
+// Rebuild the per pixel key shift when the gradient changes: Shift at the start,
+// fading linearly to 0 at the end.
+function ensureShift() {
+  const sig = state.grad && state.gamt ? [state.gamt, state.gx1, state.gy1, state.gx2, state.gy2, W, H].join() : '';
+  if (sig === shiftSig) return;
+  shiftSig = sig;
+  overlayDirty = true;
+  if (!sig) { shift = null; return; }
+  if (!shift || shift.length !== W * H) shift = new Int16Array(W * H);
+  const g = gradPx(), dx = g.x2 - g.x1, dy = g.y2 - g.y1, len2 = dx * dx + dy * dy || 1;
+  const ux = dx / len2, uy = dy / len2, amt = state.gamt;
+  for (let y = 0, i = 0; y < H; y++) {
+    let t = -g.x1 * ux + (y - g.y1) * uy;           // 0 at the start line, 1 at the end line
+    for (let x = 0; x < W; x++, i++, t += ux) shift[i] = t <= 0 ? amt : t >= 1 ? 0 : Math.round(amt * (1 - t));
+  }
+}
+
 function startGesture(e, p) {
+  if (state.tool === 'grad') return startGrad(e, p);
   const hit = editTool() ? hitTest(p) : null;
   if (!hit && state.tool === 'move') { selected = null; overlayDirty = true; return; }
   snapshot();
@@ -808,6 +946,7 @@ function startGesture(e, p) {
 
 function moveGesture(e, p) {
   const g = drag;
+  if (g.kind === 'grad') return moveGrad(e, p);
   if (g.kind === 'edit') {
     const dx = p.x - g.start.x, dy = p.y - g.start.y, ob = g.ob, nb = { ...ob };
     if (g.edges === 'move') Object.assign(nb, { x1: ob.x1 + dx, y1: ob.y1 + dy, x2: ob.x2 + dx, y2: ob.y2 + dy });
@@ -829,6 +968,7 @@ function moveGesture(e, p) {
 }
 
 function endGesture() {
+  if (drag.kind === 'grad') { endGrad(); updateCursor(); return; }
   const g = drag;
   drag = null;
   let changed = true;
@@ -1059,7 +1199,10 @@ function ensureBreaks() {
 function sortLines(dst, pth, g, lo, hi) {
   const B = brk, P = pth.idx, starts = pth.starts, rev0 = state.reverse, dir = state.spanDir;
   const seed = Math.imul(state.seed, 0x9e3779b1);
-  const inSpan = idx => { const k = keys[idx]; return k >= lo && k <= hi && (!g || g[idx] === 1); };
+  const S = shift;
+  const inSpan = S
+    ? idx => { const k = keys[idx] + S[idx]; return k >= lo && k <= hi && (!g || g[idx] === 1); }
+    : idx => { const k = keys[idx]; return k >= lo && k <= hi && (!g || g[idx] === 1); };
   for (let l = 0; l < starts.length - 1; l++) {
     const s0 = starts[l], end = starts[l + 1];
     let i = s0, n = 0;
@@ -1081,6 +1224,7 @@ function pixelSort(lo, hi) {
   outPx.set(srcPx);
   paths = getPaths(state.angle);
   ensureBreaks();
+  ensureShift();
   const used = new Set([paths.key]);
   const at = a => { const p = getPaths(a); used.add(p.key); return p; };
   if (!state.split) {
@@ -1405,6 +1549,7 @@ function draw() {
     state.lo, state.hi, state.angle, state.reverse, state.mode, state.showOriginal, imageVersion, maskVersion,
     state.path, state.curl, state.scale, state.seed, state.breaks, state.edge, state.length,
     state.sortBy, state.spanDir, state.split,
+    state.grad ? [state.gamt, state.gx1, state.gy1, state.gx2, state.gy2] : '',
     state.path === 'wave' ? [state.amp, state.waves, state.wnoise, state.phase.toFixed(2)] : '',
   ].join();
   if (sig === lastSignature && !recording) return;   // saveGif clears the canvas, so always draw while recording
@@ -1595,6 +1740,8 @@ function bindUI() {
   $('areaOwn').addEventListener('change', e => { setAreaAngle(e.target.checked ? state.angle : null); areaAngleEdit = false; });
   $('areaAngle').addEventListener('input', e => setAreaAngle(+e.target.value));
   $('areaAngle').addEventListener('change', () => { areaAngleEdit = false; });
+  $('gamt').addEventListener('input', e => { state.gamt = +e.target.value; syncUI(); });
+  $('gradRemove').addEventListener('click', removeGrad);
 
   $('lo').addEventListener('input', e => setBand(+e.target.value, state.hi));
   $('hi').addEventListener('input', e => setBand(state.lo, +e.target.value));
@@ -1605,7 +1752,7 @@ function bindUI() {
   $('keyDelete').addEventListener('click', deleteKey);
   $('step').addEventListener('input', e => setStep(+e.target.value / 10));
   // Capture phase: pause before the control's own handler changes the setting.
-  const keyed = '[data-mode], [data-dir], [data-path], [data-breaks], [data-rev], [data-spandir], .reseed, #sortBy, #split, #angle, #curl, #scale, #edge, #length, #amp, #waves, #wnoise, #speed';
+  const keyed = '[data-mode], [data-dir], [data-path], [data-breaks], [data-rev], [data-spandir], .reseed, #sortBy, #split, #angle, #curl, #scale, #edge, #length, #amp, #waves, #wnoise, #speed, #gamt';
   ['click', 'input'].forEach(ev => document.addEventListener(ev, e => { if (e.target.closest?.(keyed)) holdKeys(); }, true));
 
   $('brush').addEventListener('input', e => setBrush(+e.target.value));
@@ -1644,7 +1791,7 @@ function bindUI() {
     const p = toImage(e);
     if (state.tool !== 'band') { hover = p; overlayDirty = true; }
     if (!canvas.hasPointerCapture(e.pointerId)) {
-      const h = editTool() ? hitTest(p) : null;
+      const h = state.tool === 'grad' ? gradHit(p) : editTool() ? hitTest(p) : null;
       if (h?.s !== hoverHit?.s || h?.edges !== hoverHit?.edges) { hoverHit = h; updateCursor(); }
       return;
     }
@@ -1692,8 +1839,12 @@ function bindUI() {
       case 'b': setTool('brush'); break;
       case 'l': setTool('lasso'); break;
       case 'e': setTool('erase'); break;
+      case 't': setTool('grad'); break;
       case 'escape': if (selected) { selected = null; overlayDirty = true; } else setTool('band'); break;
-      case 'delete': case 'backspace': if (editTool()) { e.preventDefault(); deleteSelected(); } break;
+      case 'delete': case 'backspace':
+        if (state.tool === 'grad') { e.preventDefault(); removeGrad(); }
+        else if (editTool()) { e.preventDefault(); deleteSelected(); }
+        break;
       case '[': setBrush(state.brush * 0.8); break;
       case ']': setBrush(state.brush * 1.25); break;
       case 'i': state.invert = !state.invert; $('invert').checked = state.invert; if (mask) rebuildGate(); syncAreaUI(); break;
@@ -1770,6 +1921,9 @@ function syncUI() {
   $('band').dataset.mode = MODES[state.mode];
   $('brushRow').hidden = !(state.tool === 'brush' || state.tool === 'erase');
   $('brush').value = state.brush; $('brushOut').textContent = state.brush;
+  $('gradRow').hidden = !(state.tool === 'grad' || state.grad);
+  $('gamt').value = state.gamt; $('gamtOut').textContent = (state.gamt > 0 ? '+' : '') + state.gamt;
+  $('gradRemove').disabled = !state.grad;
   $('toolHint').textContent = TOOL_HINTS[state.tool];
   updateCursor();
   renderKeys();
@@ -1795,6 +1949,6 @@ function updateReadout() {
     `decay <b>${Math.round(decayLevel() * 100)}%</b>${destroying ? ', destroying' : ''}<br>` +
     `breaks <b>${state.breaks === 'none' ? 'none' : state.breaks === 'edges' ? 'at edges' : 'random'}</b>, lines <b>${paths ? paths.starts.length - 1 : 0}</b><br>` +
     `keys <b>${keyframes.length || 'none'}</b>${keyframes.length >= 2 ? `, ${state.step.toFixed(1)}s each` : ''}<br>` +
-    `areas <b>${maskCount ? share.toFixed(1) + '%' : 'none, whole image'}</b><br>` +
+    `areas <b>${maskCount ? share.toFixed(1) + '%' : 'none, whole image'}</b>, gradient <b>${state.grad ? (state.gamt > 0 ? '+' : '') + state.gamt : 'none'}</b><br>` +
     `sort <b>${lastSortMs.toFixed(1)} ms</b> per frame`;
 }
