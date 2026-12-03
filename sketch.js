@@ -1889,9 +1889,19 @@ function bindUI() {
   // File upload + drag and drop
   $('file').addEventListener('change', e => { loadFile(e.target.files[0]); e.target.value = ''; });
   const stage = $('stage');
-  stage.addEventListener('dragover', e => { e.preventDefault(); stage.classList.add('dragover'); });
-  stage.addEventListener('dragleave', () => stage.classList.remove('dragover'));
-  stage.addEventListener('drop', e => { e.preventDefault(); stage.classList.remove('dragover'); loadFile(e.dataTransfer.files[0]); });
+  // The whole window accepts a dropped file; the canvas outline shows while one is dragged over the page.
+  const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  let dragDepth = 0;
+  window.addEventListener('dragenter', e => { if (!hasFiles(e)) return; dragDepth++; stage.classList.add('dragover'); });
+  window.addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault(); });
+  window.addEventListener('dragleave', e => { if (!hasFiles(e)) return; if (--dragDepth <= 0) { dragDepth = 0; stage.classList.remove('dragover'); } });
+  window.addEventListener('drop', e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth = 0;
+    stage.classList.remove('dragover');
+    loadFile(e.dataTransfer.files[0]);
+  });
 
   // Keyboard shortcuts (ignored while typing in or pressing a control)
   window.addEventListener('keydown', e => {
