@@ -46,6 +46,7 @@
   .panel {
     background: var(--panel); border: 1px solid var(--line); border-radius: 4px;
     padding: 16px; display: grid; gap: 18px;
+    transition: background-color .4s, border-color .4s;
   }
   .group { display: grid; gap: 8px; }
   .label { font: 500 11px/1 var(--body); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
@@ -108,7 +109,7 @@
   .readout b { color: var(--fg); font-weight: 500; }
   kbd { font: 11px var(--mono); border: 1px solid var(--line); border-radius: 2px; padding: 0 4px; color: var(--fg); }
 
-  @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { button, .panel { transition: none; } }
 </style>
 
 <div class="wrap">

@@ -9,7 +9,12 @@
 
 const MAX_W = 1000, MAX_H = 800;      // downscale big images to keep it realtime
 const MODES = ['brightness', 'hue', 'saturation'];
-const AREA_COLOR = '#eaa45e';
+// Canvas area colors. Defaults match the stylesheet; applyPalette() retints them per image.
+const AREA = {
+  color: '#eaa45e', faint: 'rgba(234, 164, 94, .55)',
+  light: '#f0e7db', lightFaint: 'rgba(240, 231, 219, .9)',
+  tint: 0x305ea4ea, edge: 0xff5ea4ea,                // color as little-endian ABGR
+};
 const UNDO_LIMIT = 30;
 const TOOL_HINTS = {
   band: 'Drag on the image to set the band: across for low, down for high.',
@@ -97,7 +102,66 @@ function useImage(el) {
   imageVersion++;
   computeKeys();
   initMask();
+  applyPalette();
   loop();
+}
+
+// Retint the control panel from the image: the panel takes the average color
+// (kept dark for legibility), the accent takes the saturation-weighted mean hue.
+function applyPalette() {
+  const step = Math.max(1, Math.floor(srcPx.length / 40000));
+  let r = 0, g = 0, b = 0, n = 0, hx = 0, hy = 0, sw = 0;
+  for (let i = 0; i < srcPx.length; i += step) {
+    const p = srcPx[i];
+    const pr = p & 255, pg = (p >>> 8) & 255, pb = (p >>> 16) & 255;
+    r += pr; g += pg; b += pb; n++;
+    const [h, sat, l] = rgbToHsl(pr, pg, pb);
+    const w = sat * (1 - Math.abs(2 * l - 1));         // chroma: vivid pixels count most
+    hx += Math.cos(h * 2 * Math.PI) * w; hy += Math.sin(h * 2 * Math.PI) * w; sw += w;
+  }
+  const [h, s, l] = rgbToHsl(r / n, g / n, b / n);
+  const vivid = sw / n > 0.02;
+  const ah = vivid ? ((Math.atan2(hy, hx) / (2 * Math.PI)) + 1) % 1 : h;
+  const as = vivid ? Math.min(0.85, Math.max(0.5, Math.hypot(hx, hy) / sw + 0.25)) : Math.min(s, 0.15);
+  const deg = x => (x * 360).toFixed(0), pct = x => (x * 100).toFixed(0) + '%';
+  const tint = Math.min(s, 0.45);
+  const vars = {
+    '--panel': `hsl(${deg(h)} ${pct(tint)} ${pct(0.08 + l * 0.08)})`,
+    '--line': `hsl(${deg(h)} ${pct(tint * 0.8)} ${pct(0.2 + l * 0.08)})`,
+    '--muted': `hsl(${deg(h)} ${pct(Math.min(s, 0.25))} 66%)`,
+    '--fg': `hsl(${deg(h)} ${pct(Math.min(s, 0.3))} 92%)`,
+    '--accent': `hsl(${deg(ah)} ${pct(as)} 64%)`,
+    '--accent-ink': `hsl(${deg(ah)} ${pct(as * 0.6)} 10%)`,
+  };
+  const panel = document.querySelector('.panel');
+  for (const k in vars) panel.style.setProperty(k, vars[k]);
+
+  const [ar, ag, ab] = hslToRgb(ah, as, 0.64);
+  const [lr, lg, lb] = hslToRgb(h, Math.min(s, 0.3), 0.92);
+  const abgr = a => ((a << 24) | (ab << 16) | (ag << 8) | ar) >>> 0;
+  Object.assign(AREA, {
+    color: `rgb(${ar}, ${ag}, ${ab})`, faint: `rgba(${ar}, ${ag}, ${ab}, .55)`,
+    light: `rgb(${lr}, ${lg}, ${lb})`, lightFaint: `rgba(${lr}, ${lg}, ${lb}, .9)`,
+    tint: abgr(0x30), edge: abgr(0xff),
+  });
+  maskDirty = true; overlayDirty = true;
+}
+
+function hslToRgb(h, s, l) {
+  const f = n => {
+    const k = (n + h * 12) % 12, a = s * Math.min(l, 1 - l);
+    return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
+  };
+  return [f(0), f(8), f(4)];
+}
+
+function rgbToHsl(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  if (!d) return [0, 0, l];
+  const s = d / (1 - Math.abs(2 * l - 1));
+  const h = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h / 6, s, l];
 }
 
 function loadSample(i) {
@@ -232,7 +296,7 @@ function paintShape(ctx, s) {
 function renderMask() {
   maskCtx.save();
   maskCtx.clearRect(0, 0, W, H);
-  maskCtx.fillStyle = maskCtx.strokeStyle = AREA_COLOR;
+  maskCtx.fillStyle = maskCtx.strokeStyle = '#000';  // only alpha is read back
   maskCtx.lineCap = maskCtx.lineJoin = 'round';
   for (const s of shapes) paintShape(maskCtx, s);
   maskCtx.restore();
@@ -268,7 +332,7 @@ function buildOverlayBase() {
   const o = new Uint32Array(overlayImg.data.buffer);
   o.fill(0);
   if (!maskCount) return;
-  const TINT = 0x305ea4ea, EDGE = 0xff5ea4ea;        // AREA_COLOR as little-endian ABGR
+  const TINT = AREA.tint, EDGE = AREA.edge;
   for (let y = 0, i = 0; y < H; y++) {
     for (let x = 0; x < W; x++, i++) {
       const m = mask[i];
@@ -432,7 +496,7 @@ function renderOverlay() {
       const hot = s === selected || s === hoverHit?.s || s === drag?.s;
       ctx.setLineDash(s.sub ? [4 * px, 3 * px] : []);
       ctx.lineWidth = (hot ? 2 : 1) * px;
-      ctx.strokeStyle = s.sub ? 'rgba(240, 231, 219, .9)' : hot ? AREA_COLOR : 'rgba(234, 164, 94, .55)';
+      ctx.strokeStyle = s.sub ? AREA.lightFaint : hot ? AREA.color : AREA.faint;
       tracePath(ctx, s); ctx.stroke();
     }
     // brush strokes and lassos show their bounding box while hovered or selected
@@ -440,14 +504,14 @@ function renderOverlay() {
       if (!s || isBox(s)) continue;
       const b = bbox(s);
       ctx.setLineDash([4 * px, 3 * px]);
-      ctx.lineWidth = 1 * px; ctx.strokeStyle = '#f0e7db';
+      ctx.lineWidth = 1 * px; ctx.strokeStyle = AREA.light;
       ctx.strokeRect(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1);
     }
     ctx.setLineDash([]);
     if (selected) {
       const r = 4 * px;
       for (const h of handlesOf(selected)) {
-        ctx.fillStyle = hoverHit?.s === selected && hoverHit.edges === h.e ? AREA_COLOR : '#f0e7db';
+        ctx.fillStyle = hoverHit?.s === selected && hoverHit.edges === h.e ? AREA.color : AREA.light;
         ctx.strokeStyle = 'rgba(13, 10, 8, .85)'; ctx.lineWidth = 1.5 * px;
         ctx.fillRect(h.x - r, h.y - r, 2 * r, 2 * r); ctx.strokeRect(h.x - r, h.y - r, 2 * r, 2 * r);
       }
@@ -458,7 +522,7 @@ function renderOverlay() {
   if (drag?.kind === 'new' && drag.s.type === 'lasso' && drag.s.pts.length > 1) {
     ctx.lineWidth = 1.5 * px;
     ctx.setLineDash([5 * px, 4 * px]);
-    ctx.strokeStyle = drag.s.sub ? '#f0e7db' : AREA_COLOR;
+    ctx.strokeStyle = drag.s.sub ? AREA.light : AREA.color;
     tracePath(ctx, drag.s); ctx.stroke();
     ctx.setLineDash([]);
   }
@@ -467,7 +531,7 @@ function renderOverlay() {
     const r = state.brush / 2;
     ctx.beginPath(); ctx.arc(hover.x, hover.y, r, 0, Math.PI * 2);
     ctx.lineWidth = 3 * px; ctx.strokeStyle = 'rgba(13, 10, 8, .7)'; ctx.stroke();
-    ctx.lineWidth = 1.5 * px; ctx.strokeStyle = state.tool === 'erase' ? '#f0e7db' : AREA_COLOR; ctx.stroke();
+    ctx.lineWidth = 1.5 * px; ctx.strokeStyle = state.tool === 'erase' ? AREA.light : AREA.color; ctx.stroke();
   }
   ctx.restore();
 }
