@@ -1229,7 +1229,7 @@ function syncUI() {
   $('camera').textContent = cam ? 'Stop camera' : 'Use camera';
   $('camera').classList.toggle('active', !!cam);
   $('gif').disabled = recording || !srcPx;
-  $('gif').textContent = recording ? 'Recording GIF' : `Record ${GIF_SECONDS} s GIF`;
+  $('gif').textContent = recording ? 'Recording' : 'Record GIF';
   document.querySelectorAll('[data-rev]').forEach(b => b.setAttribute('aria-pressed', (b.dataset.rev === '1') === state.reverse));
   document.querySelectorAll('[data-tool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === state.tool));
   $('auto').checked = state.auto;

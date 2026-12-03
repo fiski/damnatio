@@ -31,7 +31,7 @@
   .wrap { width: 100%; max-width: 1320px; margin: 0 auto; display: grid; gap: 20px; }
 
   .app { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; align-items: start; }
-  .panels { display: grid; grid-template-columns: repeat(2, 280px); gap: 12px; align-items: start; }
+  .panels { display: grid; grid-template-columns: repeat(2, 300px); gap: 12px; align-items: start; }
   @media (max-width: 1100px) {
     .app { grid-template-columns: minmax(0, 1fr); }
     .panels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -103,7 +103,7 @@
   .tools { display: grid; gap: 4px; }
   .tool-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
   .tool-row.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .tools button { padding: 9px 4px; }
+  .tools button { padding: 9px 4px; font-size: 12px; }
   .tools button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 
   .samples { display: grid; grid-template-columns: repeat(auto-fill, 76px); gap: 6px; }
@@ -135,7 +135,7 @@
     <aside class="panel" aria-label="Sort controls">
       <div class="row">
         <button id="play" type="button">Pause</button>
-        <button id="compare" type="button" title="Hold to see the unsorted image">Hold: original</button>
+        <button id="compare" type="button" title="Hold to see the unsorted image">Hold original</button>
       </div>
 
       <div class="group">
@@ -238,7 +238,7 @@
         <span class="label">Image</span>
         <div class="row">
           <button id="download" type="button">Download PNG</button>
-          <button id="gif" type="button">Record 4 s GIF</button>
+          <button id="gif" type="button" title="Records a 4 second GIF">Record GIF</button>
         </div>
         <div class="row">
           <label class="file-btn">Upload image<input id="file" type="file" accept="image/*"></label>
