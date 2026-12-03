@@ -1,0 +1,159 @@
+<title>Pixel Sorter</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&display=swap">
+<style>
+  /* Layout: the image stage owns the screen; a narrow instrument panel sits to its right and stacks below it on phones. */
+  :root {
+    --bg: #16120f;
+    --panel: #1f1914;
+    --line: #3a3029;
+    --fg: #f0e7db;
+    --muted: #a8998a;
+    --accent: #eaa45e;
+    --accent-ink: #1c130a;
+    --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    --display: var(--mono);
+    --body: var(--mono);
+    color-scheme: dark;
+  }
+  html, body { background: var(--bg); color: var(--fg); }
+  html { height: 100%; }
+  body {
+    box-sizing: border-box; min-height: 100%;
+    display: grid; align-content: center;
+    font: 14px/1.5 var(--body);
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 20px 32px;
+  }
+  .wrap { width: 100%; max-width: 1320px; margin: 0 auto; display: grid; gap: 20px; }
+
+  .app { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
+  @media (max-width: 860px) { .app { grid-template-columns: minmax(0, 1fr); } }
+
+  .stage { min-width: 0; display: grid; gap: 8px; }
+  .canvas-box {
+    position: relative; display: grid; place-items: center;
+    background: #0d0a08; border: 1px solid var(--line); border-radius: 4px; overflow: hidden;
+  }
+  .canvas-box canvas { display: block; width: 100% !important; height: auto !important; touch-action: none; cursor: crosshair; }
+  .canvas-box.dragover { outline: 2px dashed var(--accent); outline-offset: -8px; }
+  .caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; color: var(--muted); font-size: 12px; }
+  .caption em { color: var(--fg); font-style: italic; }
+
+  .panel {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 4px;
+    padding: 16px; display: grid; gap: 18px;
+  }
+  .group { display: grid; gap: 8px; }
+  .label { font: 500 11px/1 var(--body); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+
+  button, .file-btn {
+    font: 500 13px/1 var(--body); color: var(--fg); background: transparent;
+    border: 1px solid var(--line); border-radius: 3px; padding: 9px 10px; cursor: pointer;
+    transition: background-color .12s, border-color .12s;
+  }
+  button:hover, .file-btn:hover { border-color: var(--muted); }
+  button:focus-visible, .file-btn:focus-within, input[type="range"]:focus-visible, input[type="checkbox"]:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+  .seg button { border-radius: 0; margin-left: -1px; }
+  .seg button:first-child { border-radius: 3px 0 0 3px; margin-left: 0; }
+  .seg button:last-child { border-radius: 0 3px 3px 0; }
+  .seg button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); position: relative; }
+
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+  #play { background: var(--fg); color: var(--bg); border-color: var(--fg); font-weight: 600; }
+  #compare { user-select: none; -webkit-user-select: none; touch-action: none; }
+  #compare.active { border-color: var(--accent); color: var(--accent); }
+
+  /* the band: a strip of the current sort key from 0 to 255, with the selected window cut out */
+  .band { position: relative; height: 22px; border-radius: 2px; border: 1px solid var(--line); }
+  .band[data-mode="brightness"] { background: linear-gradient(90deg, #000, #fff); }
+  .band[data-mode="hue"] { background: linear-gradient(90deg, #f00, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00); }
+  .band[data-mode="saturation"] { background: linear-gradient(90deg, #8a8a8a, #ff7a1a); }
+  .band::before, .band::after { content: ""; position: absolute; top: 0; bottom: 0; background: rgba(13, 10, 8, .72); }
+  .band::before { left: 0; width: var(--lo); }
+  .band::after { right: 0; left: var(--hi); }
+  .band .win { position: absolute; top: -3px; bottom: -3px; left: var(--lo); right: calc(100% - var(--hi)); border: 2px solid var(--fg); border-radius: 2px; }
+
+  .slider { display: grid; grid-template-columns: 34px minmax(0, 1fr) 34px; align-items: center; gap: 8px; }
+  .slider span { font-size: 12px; color: var(--muted); }
+  .slider output { font: 12px var(--mono); text-align: right; font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); margin: 0; }
+  .check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  .check input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
+
+  .file-btn { display: block; text-align: center; position: relative; }
+  .file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .hint { margin: 0; color: var(--muted); font-size: 12px; }
+  .readout { font: 12px/1.6 var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; border-top: 1px solid var(--line); padding-top: 12px; }
+  .readout b { color: var(--fg); font-weight: 500; }
+  kbd { font: 11px var(--mono); border: 1px solid var(--line); border-radius: 2px; padding: 0 4px; color: var(--fg); }
+
+  @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+</style>
+
+<div class="wrap">
+  <div class="app">
+    <section class="stage">
+      <div class="canvas-box" id="stage"></div>
+      <div class="caption">
+        <span id="source">Sample: plate from <em>Travels in the Air</em> (1871)</span>
+      </div>
+    </section>
+
+    <aside class="panel" aria-label="Controls">
+      <div class="row">
+        <button id="play" type="button">Pause</button>
+        <button id="compare" type="button" title="Hold to see the unsorted image">Hold: original</button>
+      </div>
+
+      <div class="group">
+        <span class="label">Sort key</span>
+        <div class="seg" role="group" aria-label="Sort key">
+          <button type="button" data-mode="0" aria-pressed="true">Brightness</button>
+          <button type="button" data-mode="1" aria-pressed="false">Hue</button>
+          <button type="button" data-mode="2" aria-pressed="false">Saturation</button>
+        </div>
+      </div>
+
+      <div class="group">
+        <span class="label">Direction</span>
+        <div class="seg" role="group" aria-label="Direction">
+          <button type="button" data-dir="v" aria-pressed="true">Columns</button>
+          <button type="button" data-dir="h" aria-pressed="false">Rows</button>
+        </div>
+        <div class="seg" role="group" aria-label="Order">
+          <button type="button" data-rev="0" aria-pressed="true">Low to high</button>
+          <button type="button" data-rev="1" aria-pressed="false">High to low</button>
+        </div>
+      </div>
+
+      <div class="group">
+        <span class="label">Band (key 0 to 255)</span>
+        <div class="band" id="band" data-mode="brightness"><div class="win"></div></div>
+        <label class="slider"><span>Low</span><input id="lo" type="range" min="0" max="255" value="60"><output id="loOut">60</output></label>
+        <label class="slider"><span>High</span><input id="hi" type="range" min="0" max="255" value="160"><output id="hiOut">160</output></label>
+        <label class="check"><input id="auto" type="checkbox" checked> Drift automatically</label>
+      </div>
+
+      <div class="group">
+        <span class="label">Image</span>
+        <label class="file-btn">Upload image<input id="file" type="file" accept="image/*"></label>
+        <p class="hint">Or drop an image file onto the canvas. Large images are scaled to fit 1000 x 800.</p>
+      </div>
+
+      <div class="readout" id="readout">Loading</div>
+      <p class="hint"><kbd>Space</kbd> pause, <kbd>V</kbd> direction, <kbd>M</kbd> key, <kbd>R</kbd> order, hold <kbd>O</kbd> original</p>
+    </aside>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
+<script src="sample-image.js"></script>
+<script src="sketch.js"></script>
