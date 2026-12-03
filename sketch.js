@@ -33,13 +33,13 @@ const AREA = {
 };
 const UNDO_LIMIT = 30;
 const TOOL_HINTS = {
-  band: 'Drag on the image to set the band: across for low, down for high.',
-  move: 'Drag any area to move it. Drag the handles to resize. Delete removes the selected one.',
-  brush: 'Paint the areas to sort. With no areas drawn, the whole image sorts.',
-  lasso: 'Draw an outline; it closes on release. Hold Alt to cut it out. Drag the selected one or its handles to move or resize it.',
-  rect: 'Drag to add a rectangle. Drag any edge or handle to resize, drag inside the selected one to move it. Shift keeps it square, Alt cuts it out, Delete removes it.',
-  ellipse: 'Drag to add an ellipse. Drag any edge or handle to resize, drag inside the selected one to move it. Shift keeps it round, Alt cuts it out, Delete removes it.',
-  erase: 'Paint to remove areas.',
+  band: 'Click on the picture and move your mouse. Sideways is low. Up and down is high. Take your time.',
+  move: 'Grab a shape and move it. The little squares on the corners make it bigger or smaller. The Delete key makes it go away. Bye bye shape.',
+  brush: 'Paint like in kindergarten. Only the painted part gets sorted. If you paint nothing, everything gets sorted. Simple.',
+  lasso: 'Draw around something, like tracing your hand. Let go and it closes by itself. Magic! Hold Alt to cut a hole instead. Alt is a key. Look for it.',
+  rect: 'Drag to make a rectangle. A rectangle is a box shape. Pull the edges to change it. Hold Shift for a square, which is a box with equal sides. Alt cuts a hole. Delete makes it go away.',
+  ellipse: 'Drag to make an ellipse. That is a fancy word for a squished circle. Hold Shift for a real circle. Alt cuts a hole. Delete makes it go away.',
+  erase: 'This is the eraser. It erases. That is what erasers do.',
 };
 
 let W, H;
@@ -1533,9 +1533,9 @@ function renderKeys() {
   $('stepRow').hidden = n < 2;
   $('step').value = Math.round(state.step * 10); $('stepOut').textContent = state.step.toFixed(1) + 's';
   $('keyHint').textContent =
-    n === 0 ? 'Set things up and press Add key. Two or more keys play in a loop.' :
-    n === 1 ? 'Change something and add one more key to start the loop.' :
-    'Keys play in a loop. Click one to stop on it, edit, then Update.';
+    n === 0 ? 'Add key saves a keyframe. Two or more play in a loop. If you do not know what keyframes are, figure it out.' :
+    n === 1 ? 'Great job, you made one! Now change something and make one more. One plus one is two.' :
+    'Look, it moves! Click a number to stop it. Change stuff. Then press Update. You are doing so well.';
 }
 
 // ---------- UI ----------

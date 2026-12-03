@@ -198,12 +198,12 @@
     <aside class="panel" aria-label="Sort controls">
       <div class="row">
         <button id="play" type="button">Pause</button>
-        <button id="compare" type="button" title="Hold to see the unsorted image">Hold original</button>
+        <button id="compare" type="button" title="Hold this button down. Yes, keep holding it. That is the picture before you messed it up.">Hold original</button>
       </div>
 
       <div class="group">
         <span class="label">Sort key</span>
-        <div class="tools" role="group" aria-label="Sort key" title="Which pixels join a span">
+        <div class="tools" role="group" aria-label="Sort key" title="Pixels are tiny dots. This picks which dots get to be in the line. You do not need to understand it.">
           <div class="tool-row">
             <button type="button" data-mode="0" aria-pressed="true">Brightness</button>
             <button type="button" data-mode="1" aria-pressed="false">Hue</button>
@@ -215,7 +215,7 @@
             <button type="button" data-mode="5" aria-pressed="false">Blue</button>
           </div>
         </div>
-        <label class="pick" title="What each span is sorted by, once the sort key has picked its pixels"><span>Order by</span>
+        <label class="pick" title="Sorting means putting things in order. Like crayons. This picks what order. Just click one, sweetie."><span>Order by</span>
           <select id="sortBy">
             <option value="-1">Same as sort key</option>
             <option value="0">Brightness</option>
@@ -235,7 +235,7 @@
           <button type="button" data-dir="h" aria-pressed="false">Rows</button>
         </div>
         <label class="slider"><span>Angle</span><input id="angle" type="range" min="0" max="179" value="90"><output id="angleOut">90°</output></label>
-        <label class="slider" title="Sort red and blue along angles turned this far either side of green"><span>Split</span><input id="split" type="range" min="0" max="45" value="0"><output id="splitOut">0°</output></label>
+        <label class="slider" title="Red, green and blue are colors. This pulls them apart. Slide it and watch the pretty colors."><span>Split</span><input id="split" type="range" min="0" max="45" value="0"><output id="splitOut">0°</output></label>
         <div class="seg" role="group" aria-label="Line shape">
           <button type="button" data-path="straight" aria-pressed="true">Straight</button>
           <button type="button" data-path="flow" aria-pressed="false">Flow</button>
@@ -257,7 +257,7 @@
           <button type="button" data-rev="0" aria-pressed="true">Low to high</button>
           <button type="button" data-rev="1" aria-pressed="false">High to low</button>
         </div>
-        <div class="seg" role="group" aria-label="Each span" title="Flip the order of some spans for a woven look">
+        <div class="seg" role="group" aria-label="Each span" title="Makes some lines go the other way. Like a basket. You have seen a basket, right?">
           <button type="button" data-spandir="same" aria-pressed="true">All alike</button>
           <button type="button" data-spandir="alternate" aria-pressed="false">Alternate</button>
           <button type="button" data-spandir="random" aria-pressed="false">Random</button>
@@ -335,13 +335,13 @@
           <button id="bake" type="button">Bake pass</button>
           <button id="reset" type="button" disabled>Reset image</button>
         </div>
-        <p class="hint">Bake keeps the current result as the new starting image, so the next sort stacks on top of it.</p>
+        <p class="hint">???????????? what is it not to understand</p>
       </div>
 
       <div class="group">
         <span class="label">Damnation and repentance</span>
-        <button id="destroy" type="button" aria-pressed="false" title="Slowly glitch and melt the image until it is unrecognisable"><img src="destroy-icon.svg" alt="" width="36" height="36"><span id="destroyLabel">Damnation</span></button>
-        <button id="repent" type="button" aria-pressed="false" title="Slowly heal the image back toward the original. Some scars stay."><img src="repentance.svg" alt="" width="36" height="36"><span id="repentLabel">Repentance</span></button>
+        <button id="destroy" type="button" aria-pressed="false" title="Big scary button. It breaks the picture slowly until nobody can tell what it was. Do not cry, there is an undo."><img src="destroy-icon.svg" alt="" width="36" height="36"><span id="destroyLabel">Damnation</span></button>
+        <button id="repent" type="button" aria-pressed="false" title="Makes the picture better again, slowly. Not all the way though. Some boo boos stay forever."><img src="repentance.svg" alt="" width="36" height="36"><span id="repentLabel">Repentance</span></button>
         <label class="slider"><span>Rate</span><input id="rate" type="range" min="1" max="100" value="30"><output id="rateOut">30</output></label>
       </div>
 
@@ -349,17 +349,17 @@
         <span class="label">Image</span>
         <div class="row">
           <button id="download" type="button">Download PNG</button>
-          <button id="gif" type="button" title="Records a 4 second GIF">Record GIF</button>
+          <button id="gif" type="button" title="Makes a little moving picture. 4 seconds long. That is like counting to four. You can do it.">Record GIF</button>
         </div>
         <div class="row">
           <label class="file-btn">Upload image<input id="file" type="file" accept="image/*"></label>
           <button id="camera" type="button">Use camera</button>
         </div>
-        <p class="hint">Or drop an image file onto the canvas. Large images are scaled to fit 1000 x 800.</p>
+        <p class="hint">Drag a picture here. If it is too big we shrink it for you, because obviously you were not going to do that yourself.</p>
       </div>
 
       <div class="readout" id="readout">Loading</div>
-      <p class="hint"><kbd>Space</kbd> pause, <kbd>V</kbd> columns or rows, <kbd>,</kbd> <kbd>.</kbd> angle, <kbd>F</kbd> line shape, <kbd>X</kbd> breaks, <kbd>N</kbd> new seed, <kbd>K</kbd> bake, <kbd>D</kbd> damnation, <kbd>P</kbd> repentance, <kbd>A</kbd> add key, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>G</kbd> GIF, <kbd>C</kbd> camera, <kbd>M</kbd> key, <kbd>R</kbd> order, <kbd>W</kbd> each span, hold <kbd>O</kbd> original, <kbd>B</kbd> brush, <kbd>L</kbd> lasso, <kbd>E</kbd> erase, <kbd>Del</kbd> remove shape, <kbd>Esc</kbd> deselect or band tool, <kbd>[</kbd> <kbd>]</kbd> brush size, <kbd>I</kbd> invert, <kbd>Ctrl Z</kbd> undo</p>
+      <p class="hint">These are buttons on your keyboard. The keyboard is the flat thing with letters on it. <kbd>Space</kbd> pause, <kbd>V</kbd> columns or rows, <kbd>,</kbd> <kbd>.</kbd> angle, <kbd>F</kbd> line shape, <kbd>X</kbd> breaks, <kbd>N</kbd> new seed, <kbd>K</kbd> bake, <kbd>D</kbd> damnation, <kbd>P</kbd> repentance, <kbd>A</kbd> add key, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>G</kbd> GIF, <kbd>C</kbd> camera, <kbd>M</kbd> key, <kbd>R</kbd> order, <kbd>W</kbd> each span, hold <kbd>O</kbd> original, <kbd>B</kbd> brush, <kbd>L</kbd> lasso, <kbd>E</kbd> erase, <kbd>Del</kbd> remove shape, <kbd>Esc</kbd> deselect or band tool, <kbd>[</kbd> <kbd>]</kbd> brush size, <kbd>I</kbd> invert, <kbd>Ctrl Z</kbd> undo</p>
     </aside>
     </div>
   </div>
