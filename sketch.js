@@ -72,10 +72,12 @@ function setup() {
 
 // Load with a plain <img> instead of p5's loadImage: p5 fetch()es the URL, which
 // browsers refuse for file:// pages. Data and blob URLs never taint the canvas.
+// Only the most recent request wins, so a slow load can't replace a newer pick.
+let loadToken = 0;
 function loadNative(url, onOk, onErr) {
-  const el = new Image();
-  el.onload = () => onOk(el);
-  el.onerror = onErr;
+  const el = new Image(), token = ++loadToken;
+  el.onload = () => { if (token === loadToken) onOk(el); };
+  el.onerror = () => { if (token === loadToken) onErr(); };
   el.src = url;
 }
 
@@ -88,7 +90,7 @@ function useImage(el) {
   img.loadPixels();
 
   W = w; H = h;
-  resizeCanvas(W, H);
+  resizeCanvas(W, H, true);                         // true: no synchronous redraw with the old buffers
   srcPx = new Uint32Array(img.pixels.slice().buffer);
   outPx = new Uint32Array(W * H);
   srcImg = img;
