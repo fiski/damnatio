@@ -71,6 +71,7 @@ let recording = false;
 const KEY_NUM = ['lo', 'hi', 'angle', 'curl', 'scale', 'edge', 'length'];   // eased between keys
 const KEY_SET = ['mode', 'reverse', 'path', 'breaks', 'seed'];             // switch halfway
 const MAX_KEYS = 16;
+const KEY_STORE = 'pixel-sorter-keys';
 let keyframes = [], curKey = -1;
 
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -97,6 +98,7 @@ function setup() {
   overlayCtx = overlay.getContext('2d');
   buildSamplePicker();
   bindUI();
+  loadKeys();
   syncUI();
   noLoop();                                          // start the loop once an image is in
   loadSample(0);
@@ -1099,22 +1101,45 @@ function selectKey(i) {
   syncUI();
 }
 
+// Keys and step persist in localStorage. Storage can be blocked (private mode, file://
+// in some browsers), so every access is guarded and a failure just means no saved keys.
+function saveKeys() {
+  try { localStorage.setItem(KEY_STORE, JSON.stringify({ step: state.step, keys: keyframes })); } catch {}
+}
+
+function loadKeys() {
+  let data;
+  try { data = JSON.parse(localStorage.getItem(KEY_STORE)); } catch { return; }
+  if (!data || !Array.isArray(data.keys)) return;
+  const valid = k => k && KEY_NUM.every(f => Number.isFinite(k[f])) &&
+    Number.isInteger(k.mode) && k.mode >= 0 && k.mode < MODES.length &&
+    typeof k.reverse === 'boolean' && ['straight', 'flow'].includes(k.path) &&
+    ['none', 'edges', 'random'].includes(k.breaks) && Number.isFinite(k.seed);
+  keyframes = data.keys.filter(valid).slice(0, MAX_KEYS)
+    .map(k => Object.fromEntries([...KEY_NUM, ...KEY_SET].map(f => [f, k[f]])));
+  if (Number.isFinite(data.step)) state.step = Math.max(0.5, Math.min(8, data.step));
+  if (keyframes.length) blendKeys(keyframes[0], keyframes[0], 0);   // start on key 1
+}
+
 function addKey() {
   if (keyframes.length >= MAX_KEYS) return;
   const at = curKey < 0 ? keyframes.length : curKey + 1;
   keyframes.splice(at, 0, keySnapshot());
+  saveKeys();
   selectKey(at);
 }
 
 function updateKey() {
   if (curKey < 0) return;
   keyframes[curKey] = keySnapshot();
+  saveKeys();
   selectKey(curKey);
 }
 
 function deleteKey() {
   if (curKey < 0) return;
   keyframes.splice(curKey, 1);
+  saveKeys();
   selectKey(Math.min(curKey, keyframes.length - 1));
 }
 
@@ -1122,6 +1147,7 @@ function setStep(s) {
   const next = Math.max(0.5, Math.min(8, s));
   state.t *= next / state.step;                      // keep the place in the loop
   state.step = next;
+  saveKeys();
   syncUI();
 }
 
