@@ -16,4 +16,7 @@ window.SAMPLES = [
   { file: 'samples/privateimagesf1308ff1308f54-b9ec-4d1f-bf19-289cbee7fabf__900.jpg', title: 'National Gallery of Art' },
   { file: 'samples/view_of_the_natural_bridge_1985.64.134.jpg', title: '<em>View of the Natural Bridge</em>, National Gallery of Art' },
   { file: 'samples/wooden_doll_-_sadie_berman_1943.8.15535.jpg', title: '<em>Wooden Doll</em>, Sadie Berman, National Gallery of Art' },
+  { file: 'samples/argenteuil_1970.17.42.jpg', title: '<em>Argenteuil</em>, National Gallery of Art' },
+  { file: 'samples/the_artist_s_garden_in_argenteuil_a_corner_of_the_garden_with_dahlias_1991.27.1.jpg', title: '<em>The Artist\'s Garden in Argenteuil (A Corner of the Garden with Dahlias)</em>, National Gallery of Art' },
+  { file: 'samples/woman_with_a_parasol_-_madame_monet_and_her_son_1983.1.29.jpg', title: '<em>Woman with a Parasol, Madame Monet and Her Son</em>, National Gallery of Art' },
 ];
