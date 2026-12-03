@@ -3,9 +3,22 @@
 // Pixels whose sort key (brightness / hue / saturation) falls inside a
 // [lo, hi] band form contiguous "spans" along each column or row; each span
 // gets sorted by key. Moving the band over time makes the sort breathe.
+//
+// Drawn areas (brush, lasso, rectangle, ellipse) form a mask: when any area
+// exists, only pixels inside it (or outside it, when inverted) can join a span.
 
 const MAX_W = 1000, MAX_H = 800;      // downscale big images to keep it realtime
 const MODES = ['brightness', 'hue', 'saturation'];
+const AREA_COLOR = '#eaa45e';
+const UNDO_LIMIT = 30;
+const TOOL_HINTS = {
+  band: 'Drag on the image to set the band: across for low, down for high.',
+  brush: 'Paint the areas to sort. With no areas drawn, the whole image sorts.',
+  lasso: 'Draw an outline; it closes on release. Hold Alt to cut it out.',
+  rect: 'Drag to add a rectangle. Drag any edge or handle to resize, drag inside the selected one to move it. Shift keeps it square, Alt cuts it out, Delete removes it.',
+  ellipse: 'Drag to add an ellipse. Drag any edge or handle to resize, drag inside the selected one to move it. Shift keeps it round, Alt cuts it out, Delete removes it.',
+  erase: 'Paint to remove areas.',
+};
 
 let W, H;
 let srcImg;
@@ -17,11 +30,23 @@ let lastSignature = '';
 let lastSortMs = 0;
 const counts = new Uint32Array(256);
 
+// Areas: a list of shapes, drawn onto maskCanvas; its alpha becomes `mask`.
+let shapes = [], selected = null, hoverHit = null;
+let maskCanvas, maskCtx;
+let mask;           // Uint8Array: 1 where an area is drawn
+let gate = null;    // Uint8Array: 1 where sorting is allowed, or null for everywhere
+let maskCount = 0, maskVersion = 0, maskDirty = false;
+let overlay, overlayCtx, overlayImg, overlayDirty = false;
+let drag = null;    // in-progress gesture
+let hover = null;   // pointer position in image pixels, for the brush ring
+let undoStack = [];
+
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const state = {
   vertical: true, reverse: false, mode: 0,
   paused: !!reducedMotion, auto: true, showOriginal: false,
   t: 0, lo: 60, hi: 160,
+  tool: 'band', brush: 40, invert: false, showMask: true,
 };
 
 const $ = id => document.getElementById(id);
@@ -30,6 +55,11 @@ function setup() {
   pixelDensity(1);
   const c = createCanvas(10, 10);
   c.parent('stage');
+  overlay = document.createElement('canvas');
+  overlay.id = 'overlay';
+  overlay.setAttribute('aria-hidden', 'true');
+  $('stage').appendChild(overlay);
+  overlayCtx = overlay.getContext('2d');
   bindUI();
   syncUI();
   noLoop();                                          // start the loop once an image is in
@@ -62,6 +92,7 @@ function useImage(el) {
   srcImg = img;
   imageVersion++;
   computeKeys();
+  initMask();
   loop();
 }
 
@@ -103,6 +134,349 @@ function computeKeys() {
   lastSignature = '';
 }
 
+// ---------- areas (mask) ----------
+//
+// Areas are kept as an ordered list of shapes so rectangles and ellipses stay
+// editable. The list is redrawn into maskCanvas whenever it changes, and the
+// canvas alpha becomes `mask`. Erase strokes and Alt shapes cut (destination-out).
+//   { type: 'rect' | 'ellipse', x1, y1, x2, y2, sub }
+//   { type: 'lasso', pts, sub }
+//   { type: 'stroke', pts, size, sub }
+
+function initMask() {
+  maskCanvas = document.createElement('canvas');
+  maskCanvas.width = W; maskCanvas.height = H;
+  maskCtx = maskCanvas.getContext('2d', { willReadFrequently: true });
+  overlay.width = W; overlay.height = H;
+  overlayImg = overlayCtx.createImageData(W, H);
+  mask = new Uint8Array(W * H);
+  gate = null; maskCount = 0;
+  shapes = []; undoStack = []; drag = null; selected = null; hoverHit = null;
+  maskDirty = true;
+}
+
+const isBox = s => s.type === 'rect' || s.type === 'ellipse';
+const norm = s => ({ x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) });
+
+function tracePath(ctx, s) {
+  ctx.beginPath();
+  if (isBox(s)) {
+    const b = norm(s), w = b.x2 - b.x1, h = b.y2 - b.y1;
+    if (s.type === 'rect') ctx.rect(b.x1, b.y1, w, h);
+    else ctx.ellipse(b.x1 + w / 2, b.y1 + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+  } else {
+    s.pts.forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    if (s.type === 'lasso') ctx.closePath();
+  }
+}
+
+function paintShape(ctx, s) {
+  ctx.globalCompositeOperation = s.sub ? 'destination-out' : 'source-over';
+  if (s.type === 'stroke' && s.pts.length === 1) {
+    ctx.beginPath(); ctx.arc(s.pts[0].x, s.pts[0].y, s.size / 2, 0, Math.PI * 2); ctx.fill();
+  } else if (s.type === 'stroke') {
+    ctx.lineWidth = s.size;
+    tracePath(ctx, s); ctx.stroke();
+  } else {
+    tracePath(ctx, s); ctx.fill();
+  }
+}
+
+function renderMask() {
+  maskCtx.save();
+  maskCtx.clearRect(0, 0, W, H);
+  maskCtx.fillStyle = maskCtx.strokeStyle = AREA_COLOR;
+  maskCtx.lineCap = maskCtx.lineJoin = 'round';
+  for (const s of shapes) paintShape(maskCtx, s);
+  maskCtx.restore();
+}
+
+// Read the drawn shapes back into the mask, then refresh the sort gate and overlay.
+function rebuildMask() {
+  renderMask();
+  const d = maskCtx.getImageData(0, 0, W, H).data;
+  let n = 0;
+  for (let i = 0, j = 3; i < mask.length; i++, j += 4) {
+    const m = d[j] >= 128 ? 1 : 0;
+    mask[i] = m; n += m;
+  }
+  maskCount = n;
+  rebuildGate();
+}
+
+function rebuildGate() {
+  if (!maskCount) gate = null;
+  else {
+    if (!gate || gate.length !== mask.length) gate = new Uint8Array(mask.length);
+    const inv = state.invert ? 1 : 0;
+    for (let i = 0; i < mask.length; i++) gate[i] = mask[i] ^ inv;
+  }
+  buildOverlayBase();
+  maskVersion++;
+  overlayDirty = true;
+}
+
+// Overlay: a faint tint over the region that sorts, plus a solid outline on area edges.
+function buildOverlayBase() {
+  const o = new Uint32Array(overlayImg.data.buffer);
+  o.fill(0);
+  if (!maskCount) return;
+  const TINT = 0x305ea4ea, EDGE = 0xff5ea4ea;        // AREA_COLOR as little-endian ABGR
+  for (let y = 0, i = 0; y < H; y++) {
+    for (let x = 0; x < W; x++, i++) {
+      const m = mask[i];
+      const edge =
+        (x > 0 && mask[i - 1] !== m) || (x < W - 1 && mask[i + 1] !== m) ||
+        (y > 0 && mask[i - W] !== m) || (y < H - 1 && mask[i + W] !== m);
+      if (edge) o[i] = EDGE;
+      else if (gate[i]) o[i] = TINT;
+    }
+  }
+}
+
+// Screen pixels to image pixels, so handles and lines keep a steady on-screen size.
+function screenScale() {
+  const shown = overlay.getBoundingClientRect().width;
+  return shown ? W / shown : 1;
+}
+
+const shapeTool = () => state.tool === 'rect' || state.tool === 'ellipse';
+
+// The 8 resize handles around a box: corners and edge midpoints.
+function handlesOf(s) {
+  const b = norm(s), cx = (b.x1 + b.x2) / 2, cy = (b.y1 + b.y2) / 2;
+  return [
+    { x: b.x1, y: b.y1, e: 'lt' }, { x: cx, y: b.y1, e: 't' }, { x: b.x2, y: b.y1, e: 'rt' },
+    { x: b.x2, y: cy, e: 'r' }, { x: b.x2, y: b.y2, e: 'rb' }, { x: cx, y: b.y2, e: 'b' },
+    { x: b.x1, y: b.y2, e: 'lb' }, { x: b.x1, y: cy, e: 'l' },
+  ];
+}
+
+// Grab distance per axis; shrinks on small shapes so their middle can still be grabbed to move.
+function grabTol(s, tol) {
+  const b = norm(s);
+  return { tx: Math.max(2, Math.min(tol, (b.x2 - b.x1) / 4)), ty: Math.max(2, Math.min(tol, (b.y2 - b.y1) / 4)) };
+}
+
+// Which edges of a box shape the point is on, as a string of l/r/t/b, or ''.
+function edgeHit(s, p, tol) {
+  const b = norm(s), { tx, ty } = grabTol(s, tol);
+  if (s.type === 'rect') {
+    if (p.x < b.x1 - tx || p.x > b.x2 + tx || p.y < b.y1 - ty || p.y > b.y2 + ty) return '';
+    const dl = Math.abs(p.x - b.x1), dr = Math.abs(p.x - b.x2), dt = Math.abs(p.y - b.y1), db = Math.abs(p.y - b.y2);
+    let e = '';
+    if (Math.min(dl, dr) < tx) e += dl <= dr ? 'l' : 'r';
+    if (Math.min(dt, db) < ty) e += dt <= db ? 't' : 'b';
+    return e;
+  }
+  tol = Math.min(tx, ty);
+  const rx = (b.x2 - b.x1) / 2, ry = (b.y2 - b.y1) / 2;
+  if (rx < 1 || ry < 1) return '';
+  const dx = p.x - (b.x1 + rx), dy = p.y - (b.y1 + ry);
+  const d = Math.hypot(dx / rx, dy / ry);
+  if (!d || Math.abs(1 - 1 / d) * Math.hypot(dx, dy) > tol) return '';
+  // grab the side(s) of the bounding box the pointer faces
+  const ux = dx / rx / d, uy = dy / ry / d;
+  return (ux < -0.38 ? 'l' : ux > 0.38 ? 'r' : '') + (uy < -0.38 ? 't' : uy > 0.38 ? 'b' : '');
+}
+
+function insideShape(s, p) {
+  const b = norm(s);
+  if (s.type === 'rect') return p.x >= b.x1 && p.x <= b.x2 && p.y >= b.y1 && p.y <= b.y2;
+  const rx = (b.x2 - b.x1) / 2, ry = (b.y2 - b.y1) / 2;
+  return rx > 0 && ry > 0 && ((p.x - b.x1 - rx) / rx) ** 2 + ((p.y - b.y1 - ry) / ry) ** 2 <= 1;
+}
+
+// What a press at p would grab: a handle or edge (resize), or the selected shape's body (move).
+function hitTest(p) {
+  const tol = 8 * screenScale();
+  if (selected) {
+    const { tx, ty } = grabTol(selected, tol);
+    for (const h of handlesOf(selected)) if (Math.abs(p.x - h.x) < tx && Math.abs(p.y - h.y) < ty) return { s: selected, edges: h.e };
+  }
+  const boxes = shapes.filter(isBox);
+  if (selected) { boxes.splice(boxes.indexOf(selected), 1); boxes.push(selected); }
+  for (let k = boxes.length - 1; k >= 0; k--) {
+    const e = edgeHit(boxes[k], p, tol);
+    if (e) return { s: boxes[k], edges: e };
+  }
+  if (selected && insideShape(selected, p)) return { s: selected, edges: 'move' };
+  return null;
+}
+
+function topShapeAt(p) {
+  for (let k = shapes.length - 1; k >= 0; k--) if (isBox(shapes[k]) && insideShape(shapes[k], p)) return shapes[k];
+  return null;
+}
+
+const CURSORS = { l: 'ew-resize', r: 'ew-resize', t: 'ns-resize', b: 'ns-resize', lt: 'nwse-resize', rb: 'nwse-resize', rt: 'nesw-resize', lb: 'nesw-resize', move: 'move' };
+
+function updateCursor() {
+  const canvas = document.querySelector('#stage canvas');
+  if (!canvas) return;
+  let c = 'crosshair';
+  if (state.tool === 'brush' || state.tool === 'erase') c = 'none';
+  else if (drag?.kind === 'edit') c = CURSORS[drag.edges];
+  else if (hoverHit) c = CURSORS[hoverHit.edges];
+  canvas.style.cursor = c;
+}
+
+function renderOverlay() {
+  overlayCtx.clearRect(0, 0, W, H);
+  if (state.showOriginal) return;
+  const drawing = state.tool !== 'band';
+  if (maskCount && (state.showMask || drawing)) overlayCtx.putImageData(overlayImg, 0, 0);
+
+  const px = screenScale();
+  const ctx = overlayCtx;
+  ctx.save();
+  ctx.lineCap = ctx.lineJoin = 'round';
+
+  // in the shape tools, outline every editable box so its edges can be found
+  if (shapeTool()) {
+    for (const s of shapes) {
+      if (!isBox(s)) continue;
+      const hot = s === selected || s === hoverHit?.s || s === drag?.s;
+      ctx.setLineDash(s.sub ? [4 * px, 3 * px] : []);
+      ctx.lineWidth = (hot ? 2 : 1) * px;
+      ctx.strokeStyle = s.sub ? 'rgba(240, 231, 219, .9)' : hot ? AREA_COLOR : 'rgba(234, 164, 94, .55)';
+      tracePath(ctx, s); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    if (selected) {
+      const r = 4 * px;
+      for (const h of handlesOf(selected)) {
+        ctx.fillStyle = hoverHit?.s === selected && hoverHit.edges === h.e ? AREA_COLOR : '#f0e7db';
+        ctx.strokeStyle = 'rgba(13, 10, 8, .85)'; ctx.lineWidth = 1.5 * px;
+        ctx.fillRect(h.x - r, h.y - r, 2 * r, 2 * r); ctx.strokeRect(h.x - r, h.y - r, 2 * r, 2 * r);
+      }
+    }
+  }
+
+  // lasso in progress: dashed outline that previews the closing edge
+  if (drag?.kind === 'new' && drag.s.type === 'lasso' && drag.s.pts.length > 1) {
+    ctx.lineWidth = 1.5 * px;
+    ctx.setLineDash([5 * px, 4 * px]);
+    ctx.strokeStyle = drag.s.sub ? '#f0e7db' : AREA_COLOR;
+    tracePath(ctx, drag.s); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  if (hover && (state.tool === 'brush' || state.tool === 'erase')) {
+    const r = state.brush / 2;
+    ctx.beginPath(); ctx.arc(hover.x, hover.y, r, 0, Math.PI * 2);
+    ctx.lineWidth = 3 * px; ctx.strokeStyle = 'rgba(13, 10, 8, .7)'; ctx.stroke();
+    ctx.lineWidth = 1.5 * px; ctx.strokeStyle = state.tool === 'erase' ? '#f0e7db' : AREA_COLOR; ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// Undo snapshots the whole shape list; shapes are small (points and boxes).
+function snapshot() {
+  undoStack.push({ shapes: JSON.parse(JSON.stringify(shapes)), sel: selected ? shapes.indexOf(selected) : -1 });
+  if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+}
+
+function undo() {
+  if (!maskCtx || drag) return;
+  const snap = undoStack.pop();
+  if (!snap) return;
+  shapes = snap.shapes;
+  selected = shapes[snap.sel] || null;
+  hoverHit = null;
+  maskDirty = true; overlayDirty = true;
+}
+
+function clearAreas() {
+  if (!maskCtx || !shapes.length) return;
+  snapshot();
+  shapes = []; selected = null; hoverHit = null;
+  maskDirty = true;
+}
+
+function deleteSelected() {
+  if (!selected) return;
+  snapshot();
+  shapes.splice(shapes.indexOf(selected), 1);
+  selected = null; hoverHit = null;
+  maskDirty = true;
+}
+
+function setBoxFromDrag(g) {
+  let dx = g.cur.x - g.start.x, dy = g.cur.y - g.start.y;
+  if (g.shift) {
+    const m = Math.max(Math.abs(dx), Math.abs(dy));
+    dx = Math.sign(dx || 1) * m; dy = Math.sign(dy || 1) * m;
+  }
+  Object.assign(g.s, { x1: g.start.x, y1: g.start.y, x2: g.start.x + dx, y2: g.start.y + dy });
+}
+
+function startGesture(e, p) {
+  const hit = shapeTool() ? hitTest(p) : null;
+  snapshot();
+  if (hit) {
+    selected = hit.s;
+    drag = { kind: 'edit', s: hit.s, edges: hit.edges, start: p, orig: norm(hit.s), moved: false };
+    return;
+  }
+  const sub = state.tool === 'erase' || e.altKey;
+  const s = isBox({ type: state.tool })
+    ? { type: state.tool, x1: p.x, y1: p.y, x2: p.x, y2: p.y, sub }
+    : state.tool === 'lasso'
+      ? { type: 'lasso', pts: [p], sub }
+      : { type: 'stroke', pts: [p], size: state.brush, sub };
+  shapes.push(s);
+  drag = { kind: 'new', s, start: p, cur: p, shift: e.shiftKey };
+  if (s.type === 'stroke') maskDirty = true;
+}
+
+function moveGesture(e, p) {
+  const g = drag;
+  if (g.kind === 'edit') {
+    const dx = p.x - g.start.x, dy = p.y - g.start.y, o = g.orig, s = g.s;
+    if (g.edges === 'move') Object.assign(s, { x1: o.x1 + dx, y1: o.y1 + dy, x2: o.x2 + dx, y2: o.y2 + dy });
+    else {
+      Object.assign(s, o);
+      if (g.edges.includes('l')) s.x1 = o.x1 + dx;
+      if (g.edges.includes('r')) s.x2 = o.x2 + dx;
+      if (g.edges.includes('t')) s.y1 = o.y1 + dy;
+      if (g.edges.includes('b')) s.y2 = o.y2 + dy;
+    }
+    g.moved = g.moved || dx !== 0 || dy !== 0;
+    maskDirty = true;
+    return;
+  }
+  g.cur = p; g.shift = e.shiftKey;
+  if (isBox(g.s)) setBoxFromDrag(g);
+  else g.s.pts.push(p);
+  maskDirty = true;
+}
+
+function endGesture() {
+  const g = drag;
+  drag = null;
+  let changed = true;
+  if (g.kind === 'edit') {
+    Object.assign(g.s, norm(g.s));                   // edges may have been dragged past each other
+    changed = g.moved;
+  } else if (isBox(g.s)) {
+    const b = norm(g.s);
+    changed = b.x2 - b.x1 >= 2 && b.y2 - b.y1 >= 2;
+    if (changed) { Object.assign(g.s, b); selected = g.s; }
+    else {
+      // a click without a drag: select the shape under it instead of drawing
+      shapes.pop();
+      selected = topShapeAt(g.start);
+    }
+  } else if (g.s.type === 'lasso') {
+    changed = g.s.pts.length >= 3;
+    if (!changed) shapes.pop();
+  }
+  if (!changed) undoStack.pop();
+  maskDirty = true; overlayDirty = true;
+  updateCursor();
+}
+
 // ---------- sorting ----------
 
 // Counting sort of one span: keys are 0-255 so this is O(n), fast enough for realtime.
@@ -125,21 +499,18 @@ function sortSpan(base, stride, from, to) {
 
 function pixelSort(lo, hi) {
   outPx.set(srcPx);
+  const g = gate;
   const lines = state.vertical ? W : H;
   const len = state.vertical ? H : W;
   const stride = state.vertical ? W : 1;
+  const inSpan = idx => { const k = keys[idx]; return k >= lo && k <= hi && (!g || g[idx] === 1); };
   for (let line = 0; line < lines; line++) {
     const base = state.vertical ? line : line * W;
     let i = 0;
     while (i < len) {
-      const k = keys[base + i * stride];
-      if (k < lo || k > hi) { i++; continue; }
+      if (!inSpan(base + i * stride)) { i++; continue; }
       let j = i + 1;
-      while (j < len) {
-        const kj = keys[base + j * stride];
-        if (kj < lo || kj > hi) break;
-        j++;
-      }
+      while (j < len && inSpan(base + j * stride)) j++;
       sortSpan(base, stride, i, j);
       i = j;
     }
@@ -157,9 +528,11 @@ function draw() {
     state.hi = Math.round(Math.min(255, state.lo + 40 + 100 * (0.5 + 0.5 * Math.sin(t * 0.43 + 1))));
     syncBand();
   }
+  if (maskDirty) { maskDirty = false; rebuildMask(); }
+  if (overlayDirty) { overlayDirty = false; renderOverlay(); }
 
   // Only re-sort when something that affects the output changed.
-  const sig = [state.lo, state.hi, state.vertical, state.reverse, state.mode, state.showOriginal, imageVersion].join();
+  const sig = [state.lo, state.hi, state.vertical, state.reverse, state.mode, state.showOriginal, imageVersion, maskVersion].join();
   if (sig === lastSignature) return;
   lastSignature = sig;
 
@@ -185,32 +558,81 @@ function setBand(lo, hi) {
   syncUI();
 }
 
+function setTool(t) {
+  state.tool = t;
+  hoverHit = null;
+  overlayDirty = true;
+  syncUI();
+}
+
+function setBrush(size) {
+  state.brush = Math.max(4, Math.min(160, Math.round(size)));
+  overlayDirty = true;
+  syncUI();
+}
+
+function setShowOriginal(on) {
+  state.showOriginal = on;
+  $('compare').classList.toggle('active', on);
+  overlayDirty = true;
+}
+
 function bindUI() {
   $('play').addEventListener('click', togglePause);
 
   document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => setMode(+b.dataset.mode)));
   document.querySelectorAll('[data-dir]').forEach(b => b.addEventListener('click', () => { state.vertical = b.dataset.dir === 'v'; syncUI(); }));
   document.querySelectorAll('[data-rev]').forEach(b => b.addEventListener('click', () => { state.reverse = b.dataset.rev === '1'; syncUI(); }));
+  document.querySelectorAll('[data-tool]').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
 
   $('lo').addEventListener('input', e => setBand(+e.target.value, state.hi));
   $('hi').addEventListener('input', e => setBand(state.lo, +e.target.value));
   $('auto').addEventListener('change', e => { state.auto = e.target.checked; if (state.auto) state.paused = false; syncUI(); });
 
+  $('brush').addEventListener('input', e => setBrush(+e.target.value));
+  $('invert').addEventListener('change', e => { state.invert = e.target.checked; if (mask) rebuildGate(); });
+  $('showMask').addEventListener('change', e => { state.showMask = e.target.checked; overlayDirty = true; });
+  $('undo').addEventListener('click', undo);
+  $('clear').addEventListener('click', clearAreas);
+
   // Hold-to-compare
   const cmp = $('compare');
-  const on = e => { e.preventDefault(); state.showOriginal = true; cmp.classList.add('active'); };
-  const off = () => { state.showOriginal = false; cmp.classList.remove('active'); };
-  cmp.addEventListener('pointerdown', on);
-  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => cmp.addEventListener(ev, off));
+  cmp.addEventListener('pointerdown', e => { e.preventDefault(); setShowOriginal(true); });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => cmp.addEventListener(ev, () => setShowOriginal(false)));
 
-  // Drag on the canvas to set the band: x = low, y = high
+  // Canvas drag: sets the band (x = low, y = high) or draws areas, depending on the tool
   const canvas = document.querySelector('#stage canvas');
-  const fromPointer = e => {
+  const toImage = e => {
+    const r = canvas.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
+  };
+  const bandFromPointer = e => {
     const r = canvas.getBoundingClientRect();
     setBand(((e.clientX - r.left) / r.width) * 255, ((e.clientY - r.top) / r.height) * 255);
   };
-  canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); fromPointer(e); });
-  canvas.addEventListener('pointermove', e => { if (canvas.hasPointerCapture(e.pointerId)) fromPointer(e); });
+  canvas.addEventListener('pointerdown', e => {
+    if (!srcPx || e.button !== 0) return;
+    canvas.setPointerCapture(e.pointerId);
+    if (state.tool === 'band') bandFromPointer(e);
+    else startGesture(e, toImage(e));
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!srcPx) return;
+    const p = toImage(e);
+    if (state.tool !== 'band') { hover = p; overlayDirty = true; }
+    if (!canvas.hasPointerCapture(e.pointerId)) {
+      const h = shapeTool() ? hitTest(p) : null;
+      if (h?.s !== hoverHit?.s || h?.edges !== hoverHit?.edges) { hoverHit = h; updateCursor(); }
+      return;
+    }
+    if (state.tool === 'band') bandFromPointer(e);
+    else if (drag) moveGesture(e, p);
+  });
+  const release = () => { if (drag) endGesture(); };
+  canvas.addEventListener('pointerup', release);
+  canvas.addEventListener('pointercancel', release);
+  canvas.addEventListener('pointerleave', () => { hover = null; if (!drag) hoverHit = null; overlayDirty = true; });
+  window.addEventListener('resize', () => { overlayDirty = true; });
 
   // File upload + drag and drop
   $('file').addEventListener('change', e => { loadFile(e.target.files[0]); e.target.value = ''; });
@@ -221,16 +643,26 @@ function bindUI() {
 
   // Keyboard shortcuts (ignored while typing in or pressing a control)
   window.addEventListener('keydown', e => {
+    const key = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && key === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
     if (e.target.closest('input, button, select, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
-    switch (e.key.toLowerCase()) {
+    switch (key) {
       case ' ': e.preventDefault(); togglePause(); break;
       case 'v': state.vertical = !state.vertical; syncUI(); break;
       case 'r': state.reverse = !state.reverse; syncUI(); break;
       case 'm': setMode((state.mode + 1) % MODES.length); break;
-      case 'o': state.showOriginal = true; cmp.classList.add('active'); break;
+      case 'o': setShowOriginal(true); break;
+      case 'b': setTool('brush'); break;
+      case 'l': setTool('lasso'); break;
+      case 'e': setTool('erase'); break;
+      case 'escape': if (selected) { selected = null; overlayDirty = true; } else setTool('band'); break;
+      case 'delete': case 'backspace': if (shapeTool()) { e.preventDefault(); deleteSelected(); } break;
+      case '[': setBrush(state.brush * 0.8); break;
+      case ']': setBrush(state.brush * 1.25); break;
+      case 'i': state.invert = !state.invert; $('invert').checked = state.invert; if (mask) rebuildGate(); break;
     }
   });
-  window.addEventListener('keyup', e => { if (e.key.toLowerCase() === 'o') off(); });
+  window.addEventListener('keyup', e => { if (e.key.toLowerCase() === 'o') setShowOriginal(false); });
 }
 
 function togglePause() {
@@ -250,8 +682,13 @@ function syncUI() {
   document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.mode === state.mode));
   document.querySelectorAll('[data-dir]').forEach(b => b.setAttribute('aria-pressed', (b.dataset.dir === 'v') === state.vertical));
   document.querySelectorAll('[data-rev]').forEach(b => b.setAttribute('aria-pressed', (b.dataset.rev === '1') === state.reverse));
+  document.querySelectorAll('[data-tool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === state.tool));
   $('auto').checked = state.auto;
   $('band').dataset.mode = MODES[state.mode];
+  $('brushRow').hidden = !(state.tool === 'brush' || state.tool === 'erase');
+  $('brush').value = state.brush; $('brushOut').textContent = state.brush;
+  $('toolHint').textContent = TOOL_HINTS[state.tool];
+  updateCursor();
   syncBand();
 }
 
@@ -264,8 +701,10 @@ function syncBand() {
 }
 
 function updateReadout() {
+  const share = maskCount ? (state.invert ? W * H - maskCount : maskCount) / (W * H) * 100 : 100;
   $('readout').innerHTML =
     `image <b>${W} x ${H}</b><br>` +
     `band <b>${state.lo} to ${state.hi}</b> ${MODES[state.mode]}<br>` +
+    `areas <b>${maskCount ? share.toFixed(1) + '%' : 'none, whole image'}</b><br>` +
     `sort <b>${lastSortMs.toFixed(1)} ms</b> per frame`;
 }

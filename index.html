@@ -88,6 +88,12 @@
   .check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
   .check input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
 
+  [hidden] { display: none !important; }
+  #overlay { position: absolute; inset: 0; height: 100% !important; pointer-events: none; }
+  .tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .tools button { padding: 9px 4px; }
+  .tools button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+
   .file-btn { display: block; text-align: center; position: relative; }
   .file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
   .hint { margin: 0; color: var(--muted); font-size: 12px; }
@@ -143,13 +149,33 @@
       </div>
 
       <div class="group">
+        <span class="label">Areas</span>
+        <div class="tools" role="group" aria-label="Canvas tool">
+          <button type="button" data-tool="band" aria-pressed="true">Band</button>
+          <button type="button" data-tool="brush" aria-pressed="false">Brush</button>
+          <button type="button" data-tool="lasso" aria-pressed="false">Lasso</button>
+          <button type="button" data-tool="rect" aria-pressed="false">Rectangle</button>
+          <button type="button" data-tool="ellipse" aria-pressed="false">Ellipse</button>
+          <button type="button" data-tool="erase" aria-pressed="false">Erase</button>
+        </div>
+        <label class="slider" id="brushRow" hidden><span>Size</span><input id="brush" type="range" min="4" max="160" value="40"><output id="brushOut">40</output></label>
+        <p class="hint" id="toolHint"></p>
+        <label class="check"><input id="invert" type="checkbox"> Invert: sort outside the areas</label>
+        <label class="check"><input id="showMask" type="checkbox" checked> Show areas</label>
+        <div class="row">
+          <button id="undo" type="button">Undo</button>
+          <button id="clear" type="button">Clear areas</button>
+        </div>
+      </div>
+
+      <div class="group">
         <span class="label">Image</span>
         <label class="file-btn">Upload image<input id="file" type="file" accept="image/*"></label>
         <p class="hint">Or drop an image file onto the canvas. Large images are scaled to fit 1000 x 800.</p>
       </div>
 
       <div class="readout" id="readout">Loading</div>
-      <p class="hint"><kbd>Space</kbd> pause, <kbd>V</kbd> direction, <kbd>M</kbd> key, <kbd>R</kbd> order, hold <kbd>O</kbd> original</p>
+      <p class="hint"><kbd>Space</kbd> pause, <kbd>V</kbd> direction, <kbd>M</kbd> key, <kbd>R</kbd> order, hold <kbd>O</kbd> original, <kbd>B</kbd> brush, <kbd>L</kbd> lasso, <kbd>E</kbd> erase, <kbd>Del</kbd> remove shape, <kbd>Esc</kbd> deselect or band tool, <kbd>[</kbd> <kbd>]</kbd> brush size, <kbd>I</kbd> invert, <kbd>Ctrl Z</kbd> undo</p>
     </aside>
   </div>
 </div>
