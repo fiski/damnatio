@@ -198,7 +198,7 @@ function updateCamera() {
   imageVersion++;
 }
 
-// Retint the control panel from the image: the panel takes the average color
+// Retint the control panels from the image: the panels takes the average color
 // (kept dark for legibility), the accent takes the saturation-weighted mean hue.
 function applyPalette() {
   const step = Math.max(1, Math.floor(srcPx.length / 40000));
@@ -225,7 +225,7 @@ function applyPalette() {
     '--accent': `hsl(${deg(ah)} ${pct(as)} 64%)`,
     '--accent-ink': `hsl(${deg(ah)} ${pct(as * 0.6)} 10%)`,
   };
-  const panel = document.querySelector('.panel');
+  const panel = document.querySelector('.panels');
   for (const k in vars) panel.style.setProperty(k, vars[k]);
 
   const [ar, ag, ab] = hslToRgb(ah, as, 0.64);

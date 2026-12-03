@@ -4,7 +4,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&display=swap">
 <style>
-  /* Layout: the image stage owns the screen; a narrow instrument panel sits to its right and stacks below it on phones. */
+  /* Layout: the image stage owns the screen; two instrument panels sit side by side to its right, move below it on narrow screens and stack on phones. */
   :root {
     --bg: #16120f;
     --panel: #1f1914;
@@ -30,8 +30,13 @@
   }
   .wrap { width: 100%; max-width: 1320px; margin: 0 auto; display: grid; gap: 20px; }
 
-  .app { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
-  @media (max-width: 860px) { .app { grid-template-columns: minmax(0, 1fr); } }
+  .app { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; align-items: start; }
+  .panels { display: grid; grid-template-columns: repeat(2, 280px); gap: 12px; align-items: start; }
+  @media (max-width: 1100px) {
+    .app { grid-template-columns: minmax(0, 1fr); }
+    .panels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 620px) { .panels { grid-template-columns: minmax(0, 1fr); } }
 
   .stage { min-width: 0; display: grid; gap: 8px; }
   .canvas-box {
@@ -126,7 +131,8 @@
       <div class="samples" id="samples" role="group" aria-label="Sample images"></div>
     </section>
 
-    <aside class="panel" aria-label="Controls">
+    <div class="panels">
+    <aside class="panel" aria-label="Sort controls">
       <div class="row">
         <button id="play" type="button">Pause</button>
         <button id="compare" type="button" title="Hold to see the unsorted image">Hold: original</button>
@@ -191,7 +197,9 @@
           <button type="button" class="reseed">Reroll lengths</button>
         </div>
       </div>
+    </aside>
 
+    <aside class="panel" aria-label="Area, pass and image controls">
       <div class="group">
         <span class="label">Areas</span>
         <div class="tools" role="group" aria-label="Canvas tool">
@@ -242,6 +250,7 @@
       <div class="readout" id="readout">Loading</div>
       <p class="hint"><kbd>Space</kbd> pause, <kbd>V</kbd> columns or rows, <kbd>,</kbd> <kbd>.</kbd> angle, <kbd>F</kbd> flow, <kbd>X</kbd> breaks, <kbd>N</kbd> new seed, <kbd>K</kbd> bake, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>G</kbd> GIF, <kbd>C</kbd> camera, <kbd>M</kbd> key, <kbd>R</kbd> order, hold <kbd>O</kbd> original, <kbd>B</kbd> brush, <kbd>L</kbd> lasso, <kbd>E</kbd> erase, <kbd>Del</kbd> remove shape, <kbd>Esc</kbd> deselect or band tool, <kbd>[</kbd> <kbd>]</kbd> brush size, <kbd>I</kbd> invert, <kbd>Ctrl Z</kbd> undo</p>
     </aside>
+    </div>
   </div>
 </div>
 
