@@ -389,18 +389,6 @@
     });
     const setPlaying = on => { play.textContent = on ? 'pause' : 'play'; play.classList.toggle('on', on); };
 
-    // Autoplay: browsers block sound until the first click or key. A blocked attempt still
-    // fires PLAY, so only trust actual progress. Until audio really moves, every click or key
-    // anywhere on the page retries (pause first so the widget doesn't treat it as a no-op).
-    let audible = false, lastPos = -1, userPaused = false;
-    const tryPlay = () => { widget.pause(); widget.play(); };
-    const kick = e => {
-      if (audible || userPaused) return;
-      if (e.target.closest && e.target.closest('#radio')) return;
-      tryPlay();
-    };
-    ['pointerdown', 'keydown'].forEach(t => document.addEventListener(t, kick, { capture: true }));
-
     // Volume: remembered per browser when storage is available.
     const vol = document.getElementById('radioVol');
     const volOut = document.getElementById('radioVolOut');
@@ -417,22 +405,14 @@
       [play, prev, next].forEach(b => b.disabled = false);
       widget.setVolume(+vol.value);
       showTrack();
-      widget.play();
     });
-    widget.bind(E.PLAY_PROGRESS, d => {
-      if (d.currentPosition > 0 && d.currentPosition !== lastPos && !audible) { audible = true; setPlaying(true); }
-      lastPos = d.currentPosition;
-    });
-    widget.bind(E.PLAY, showTrack);
-    widget.bind(E.PAUSE, () => { audible = false; setPlaying(false); });
-    widget.bind(E.FINISH, () => { audible = false; setPlaying(false); });
+    widget.bind(E.PLAY, () => { setPlaying(true); showTrack(); });
+    widget.bind(E.PAUSE, () => setPlaying(false));
+    widget.bind(E.FINISH, () => setPlaying(false));
     widget.bind(E.ERROR, () => { track.textContent = 'track unavailable, skipping'; widget.next(); });
 
-    play.addEventListener('click', () => {
-      if (audible) { userPaused = true; widget.pause(); }
-      else { userPaused = false; tryPlay(); }
-    });
-    prev.addEventListener('click', () => { userPaused = false; widget.prev(); });
+    play.addEventListener('click', () => widget.toggle());
+    prev.addEventListener('click', () => widget.prev());
     next.addEventListener('click', () => widget.next());
   })();
 </script>
