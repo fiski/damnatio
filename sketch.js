@@ -75,7 +75,7 @@ const KEY_SET = ['mode', 'reverse', 'path', 'breaks', 'seed'];             // sw
 const MAX_KEYS = 16;
 const KEY_STORE = 'pixel-sorter-keys';
 let keyframes = [], curKey = -1;
-let melting = false, meltT = 0;   // Destroy: bake every frame while held
+let destroying = false, decayT = 0, hitAcc = 0;   // Destroy: automated decay baked into the source
 
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const state = {
@@ -87,6 +87,7 @@ const state = {
   breaks: 'none', edge: 50, length: 60,
   tool: 'band', brush: 40, invert: false, showMask: true,
   step: 2,                                           // seconds from one key to the next
+  rate: 30,                                          // Destroy speed; 30 is the base pace
 };
 
 const $ = id => document.getElementById(id);
@@ -138,7 +139,7 @@ function adoptImage(img) {
   resizeCanvas(W, H, true);                         // true: no synchronous redraw with the old buffers
   srcPx = new Uint32Array(img.pixels.slice().buffer);
   origPx = srcPx.slice();
-  baked = 0;
+  baked = 0; decayT = 0;
   outPx = new Uint32Array(W * H);
   srcImg = img;
   imageVersion++;
@@ -995,32 +996,123 @@ function bake() {
   baked++;
 }
 
-// Destroy: sort with a fast sweeping band of its own and bake the result straight back in,
-// so each frame sorts the last frame's output and the smear compounds. The user's band is untouched.
-function meltStep() {
-  meltT += deltaTime / 1000;
-  const c = 128 + 100 * Math.sin(meltT * 2.3);
-  const w = 25 + 50 * (0.5 + 0.5 * Math.sin(meltT * 1.7 + 2));
-  pixelSort(Math.max(0, Math.round(c - w)), Math.min(255, Math.round(c + w)));
-  srcPx.set(outPx);
+// ---------- destroy ----------
+// Destroy runs on its own once started: it keeps hitting the source image with small
+// glitches (torn rows, shifted channels, smears, copied blocks, mosaics, stray colour),
+// melts it with sweeping sort passes, and bakes every change in. It starts gentle and
+// grows heavier the longer it runs, until the picture is obscure. Drawn areas confine it.
+
+const rnd = n => Math.floor(Math.random() * n);
+const DAMAGE = ['tear', 'shift', 'smear', 'block', 'mosaic', 'crush', 'invert', 'speckle', 'bars'];
+
+// Decay level from 0 (untouched) towards 1 (gone), from how long Destroy has run.
+const decayLevel = () => 1 - Math.exp(-decayT / 45);
+
+function damage(level) {
+  const px = srcPx, g = gate;
+  const put = (i, v) => { if (!g || g[i] === 1) px[i] = v; };
+  const size = 0.06 + 0.4 * level;
+  const bw = Math.min(W, Math.max(4, Math.round(W * size * (0.4 + Math.random() * 1.2))));
+  const bh = Math.min(H, Math.max(2, Math.round(H * size * (0.1 + Math.random() * 0.8))));
+  const x0 = rnd(W - bw + 1), y0 = rnd(H - bh + 1);
+  const copy = px.slice();                           // read from the unchanged pixels
+  const at = (x, y) => copy[((y + H) % H) * W + ((x + W) % W)];
+
+  switch (DAMAGE[rnd(DAMAGE.length)]) {
+    case 'tear': {                                   // slide a strip of rows sideways
+      const dx = Math.round((Math.random() - 0.5) * W * (0.05 + 0.5 * level));
+      for (let y = y0; y < y0 + bh; y++) for (let x = 0; x < W; x++) put(y * W + x, at(x - dx, y));
+      break;
+    }
+    case 'shift': {                                  // pull one colour channel out of register
+      const sh = 8 * rnd(3), m = 0xff << sh;
+      const dx = Math.round((Math.random() - 0.5) * (10 + 80 * level));
+      const dy = Math.round((Math.random() - 0.5) * (4 + 30 * level));
+      for (let y = y0; y < y0 + bh; y++) for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        put(i, (copy[i] & ~m) | (at(x - dx, y - dy) & m));
+      }
+      break;
+    }
+    case 'smear': {                                  // stretch one column of pixels across the block
+      const sx = x0 + rnd(bw);
+      for (let y = y0; y < y0 + bh * 3 && y < H; y++) for (let x = x0; x < x0 + bw; x++) put(y * W + x, copy[y * W + sx]);
+      break;
+    }
+    case 'block': {                                  // paste a block from somewhere else
+      const sx = rnd(W - bw + 1), sy = rnd(H - bh + 1);
+      for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) put((y0 + y) * W + x0 + x, copy[(sy + y) * W + sx + x]);
+      break;
+    }
+    case 'mosaic': {                                 // coarse pixels
+      const c = 4 + rnd(8 + Math.round(40 * level));
+      for (let y = y0; y < y0 + bh; y++) for (let x = x0; x < x0 + bw; x++) {
+        put(y * W + x, copy[(y - (y - y0) % c) * W + x - (x - x0) % c]);
+      }
+      break;
+    }
+    case 'crush': {                                  // posterize to a few levels per channel
+      const step = 256 / (2 + rnd(3));
+      const q = v => Math.min(255, Math.round(Math.round(v / step) * step));
+      for (let y = y0; y < y0 + bh; y++) for (let x = x0; x < x0 + bw; x++) {
+        const i = y * W + x, p = copy[i];
+        put(i, (p & 0xff000000) | (q((p >>> 16) & 255) << 16) | (q((p >>> 8) & 255) << 8) | q(p & 255));
+      }
+      break;
+    }
+    case 'invert': {
+      for (let y = y0; y < y0 + bh; y++) for (let x = x0; x < x0 + bw; x++) { const i = y * W + x; put(i, copy[i] ^ 0x00ffffff); }
+      break;
+    }
+    case 'speckle': {                                // scatter colours borrowed from elsewhere in the image
+      const n = Math.round(bw * bh * (0.05 + 0.3 * level));
+      for (let k = 0; k < n; k++) put((y0 + rnd(bh)) * W + x0 + rnd(bw), copy[rnd(W * H)]);
+      break;
+    }
+    case 'bars': {                                   // a few solid bars in a colour from the image
+      const col = copy[rnd(W * H)], vertical = Math.random() < 0.5, count = 1 + rnd(4);
+      for (let k = 0; k < count; k++) {
+        const t = 1 + rnd(3 + Math.round(12 * level));
+        if (vertical) { const x = x0 + rnd(bw); for (let y = y0; y < y0 + bh; y++) for (let d = 0; d < t && x + d < W; d++) put(y * W + x + d, col); }
+        else { const y = y0 + rnd(bh); for (let d = 0; d < t && y + d < H; d++) for (let x = x0; x < x0 + bw; x++) put((y + d) * W + x, col); }
+      }
+      break;
+    }
+  }
+}
+
+function destroyStep(dt) {
+  dt *= state.rate / 30;
+  decayT += dt;
+  const level = decayLevel();
+  hitAcc += dt * (0.8 + 6 * level);                  // glitches per second grow with decay
+  let hits = 0;
+  while (hitAcc >= 1 && hits < 3) { hitAcc--; damage(level); hits++; }
+  hitAcc = Math.min(hitAcc, 1);
+  const melt = Math.random() < dt * (2 + 20 * level);
+  if (melt) {                                        // a sort pass on a band of its own, baked in
+    const c = 128 + 110 * Math.sin(decayT * 2.3);
+    const w = 15 + 60 * level * (0.5 + 0.5 * Math.sin(decayT * 1.7 + 2));
+    pixelSort(Math.max(0, Math.round(c - w)), Math.min(255, Math.round(c + w)));
+    srcPx.set(outPx);
+  }
+  if (!hits && !melt) return;
   srcImg.pixels.set(new Uint8Array(srcPx.buffer));
   computeKeys();
   imageVersion++;
-  baked++;
+  if (!baked++) syncUI();                            // enable Reset image on the first hit
 }
 
-function setMelting(on) {
-  if (on && (!srcPx || recording)) return;
-  if (on === melting) return;
-  melting = on;
-  if (on) stopCamera();
-  $('destroy').classList.toggle('active', on);
-  lastSignature = '';                                // redraw with the normal band when released
+function setDestroying(on) {
+  if (on && !srcPx) return;
+  destroying = on;
+  if (on) stopCamera();                              // destroying works on a still image
   syncUI();
 }
 
 function resetImage() {
   if (!srcPx || !baked) return;
+  decayT = 0;
   setSource(origPx);
   baked = 0;
 }
@@ -1097,14 +1189,7 @@ function draw() {
   if (maskDirty) { maskDirty = false; rebuildMask(); }
   if (overlayDirty) { overlayDirty = false; renderOverlay(); }
 
-  if (melting && !state.showOriginal && !recording) {
-    const t0 = performance.now();
-    meltStep();
-    lastSortMs = performance.now() - t0;
-    lastSignature = '';
-    blit();
-    return;
-  }
+  if (destroying && !state.showOriginal) destroyStep(recording ? 1 / GIF_FPS : deltaTime / 1000);
 
   // Only re-sort when something that affects the output changed.
   const sig = [
@@ -1119,10 +1204,7 @@ function draw() {
   if (state.showOriginal) outPx.set(origPx);
   else pixelSort(state.lo, state.hi);
   lastSortMs = performance.now() - t0;
-  blit();
-}
 
-function blit() {
   loadPixels();
   new Uint32Array(pixels.buffer).set(outPx);
   updatePixels();
@@ -1319,11 +1401,8 @@ function bindUI() {
   cmp.addEventListener('pointerdown', e => { e.preventDefault(); setShowOriginal(true); });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => cmp.addEventListener(ev, () => setShowOriginal(false)));
 
-  // Hold-to-destroy
-  const des = $('destroy');
-  des.addEventListener('pointerdown', e => { if (e.button !== 0) return; e.preventDefault(); setMelting(true); });
-  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => des.addEventListener(ev, () => setMelting(false)));
-  window.addEventListener('blur', () => setMelting(false));
+  $('destroy').addEventListener('click', () => setDestroying(!destroying));
+  $('rate').addEventListener('input', e => { state.rate = +e.target.value; syncUI(); });
 
   // Canvas drag: sets the band (x = low, y = high) or draws areas, depending on the tool
   const canvas = document.querySelector('#stage canvas');
@@ -1388,7 +1467,7 @@ function bindUI() {
       case 'r': state.reverse = !state.reverse; syncUI(); break;
       case 'm': setMode((state.mode + 1) % MODES.length); break;
       case 'o': setShowOriginal(true); break;
-      case 'd': if (!e.repeat) setMelting(true); break;
+      case 'd': setDestroying(!destroying); break;
       case 'b': setTool('brush'); break;
       case 'l': setTool('lasso'); break;
       case 'e': setTool('erase'); break;
@@ -1399,11 +1478,7 @@ function bindUI() {
       case 'i': state.invert = !state.invert; $('invert').checked = state.invert; if (mask) rebuildGate(); break;
     }
   });
-  window.addEventListener('keyup', e => {
-    const key = e.key.toLowerCase();
-    if (key === 'o') setShowOriginal(false);
-    if (key === 'd') setMelting(false);
-  });
+  window.addEventListener('keyup', e => { if (e.key.toLowerCase() === 'o') setShowOriginal(false); });
 }
 
 function togglePause() {
@@ -1435,6 +1510,10 @@ function syncUI() {
   document.querySelectorAll('[data-dir]').forEach(b => b.setAttribute('aria-pressed', state.angle === (b.dataset.dir === 'v' ? 90 : 0)));
   $('angle').value = state.angle; $('angleOut').textContent = state.angle + '°';
   $('reset').disabled = !baked;
+  $('destroy').classList.toggle('active', destroying);
+  $('destroy').setAttribute('aria-pressed', destroying);
+  $('destroyLabel').textContent = destroying ? 'Stop destroying' : 'Start destroying';
+  $('rate').value = state.rate; $('rateOut').textContent = state.rate;
   document.querySelectorAll('[data-path]').forEach(b => b.setAttribute('aria-pressed', b.dataset.path === state.path));
   $('flowRows').hidden = state.path !== 'flow';
   $('curl').value = state.curl; $('curlOut').textContent = state.curl;
@@ -1477,6 +1556,7 @@ function updateReadout() {
     `image <b>${W} x ${H}</b><br>` +
     `band <b>${state.lo} to ${state.hi}</b> ${MODES[state.mode]}<br>` +
     `angle <b>${state.angle}°</b> ${state.path}, passes baked <b>${baked}</b><br>` +
+    `decay <b>${Math.round(decayLevel() * 100)}%</b>${destroying ? ', destroying' : ''}<br>` +
     `breaks <b>${state.breaks === 'none' ? 'none' : state.breaks === 'edges' ? 'at edges' : 'random'}</b>, lines <b>${paths ? paths.starts.length - 1 : 0}</b><br>` +
     `keys <b>${keyframes.length || 'none'}</b>${keyframes.length >= 2 ? `, ${state.step.toFixed(1)}s each` : ''}<br>` +
     `areas <b>${maskCount ? share.toFixed(1) + '%' : 'none, whole image'}</b><br>` +

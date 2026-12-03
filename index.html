@@ -14,6 +14,8 @@
     --accent: #eaa45e;
     --accent-ink: #1c130a;
     --danger: #e0614a;
+    --danger-hover: #ea7560;
+    --danger-active: #b8432f;
     --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
     --display: var(--mono);
     --body: var(--mono);
@@ -78,9 +80,10 @@
   #play { background: var(--fg); color: var(--bg); border-color: var(--fg); font-weight: 600; }
   #compare { user-select: none; -webkit-user-select: none; touch-action: none; }
   #compare.active, #camera.active { border-color: var(--accent); color: var(--accent); }
-  #destroy { width: 100%; user-select: none; -webkit-user-select: none; touch-action: none; }
-  #destroy:hover { border-color: var(--danger); }
-  #destroy.active { background: var(--danger); border-color: var(--danger); color: var(--accent-ink); }
+  #destroy { width: 100%; user-select: none; -webkit-user-select: none; touch-action: none; background: var(--danger); border-color: var(--danger); color: var(--accent-ink); font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 12px 10px; font-size: 15px; }
+  #destroy img { display: block; pointer-events: none; }
+  #destroy:hover { background: var(--danger-hover); border-color: var(--danger-hover); }
+  #destroy.active { background: var(--danger-active); border-color: var(--danger-active); }
 
   /* the band: a strip of the current sort key from 0 to 255, with the selected window cut out */
   .band { position: relative; height: 22px; border-radius: 2px; border: 1px solid var(--line); }
@@ -260,8 +263,14 @@
           <button id="bake" type="button">Bake pass</button>
           <button id="reset" type="button" disabled>Reset image</button>
         </div>
-        <button id="destroy" type="button" title="Hold to keep baking the sort into itself">Hold to destroy</button>
-        <p class="hint">Bake keeps the current result as the new starting image, so the next sort stacks on top of it. Destroy bakes every frame while held, so the image melts further the longer you hold.</p>
+        <p class="hint">Bake keeps the current result as the new starting image, so the next sort stacks on top of it.</p>
+      </div>
+
+      <div class="group">
+        <span class="label">Destroy</span>
+        <button id="destroy" type="button" aria-pressed="false" title="Slowly glitch and melt the image until it is unrecognisable"><img src="destroy-icon.svg" alt="" width="36" height="36"><span id="destroyLabel">Start destroying</span></button>
+        <label class="slider"><span>Rate</span><input id="rate" type="range" min="1" max="100" value="30"><output id="rateOut">30</output></label>
+        <p class="hint">Keeps tearing, smearing and melting the image on its own, gently at first and heavier the longer it runs. Reset image brings it back.</p>
       </div>
 
       <div class="group">
@@ -278,7 +287,7 @@
       </div>
 
       <div class="readout" id="readout">Loading</div>
-      <p class="hint"><kbd>Space</kbd> pause, <kbd>V</kbd> columns or rows, <kbd>,</kbd> <kbd>.</kbd> angle, <kbd>F</kbd> line shape, <kbd>X</kbd> breaks, <kbd>N</kbd> new seed, <kbd>K</kbd> bake, hold <kbd>D</kbd> destroy, <kbd>A</kbd> add key, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>G</kbd> GIF, <kbd>C</kbd> camera, <kbd>M</kbd> key, <kbd>R</kbd> order, hold <kbd>O</kbd> original, <kbd>B</kbd> brush, <kbd>L</kbd> lasso, <kbd>E</kbd> erase, <kbd>Del</kbd> remove shape, <kbd>Esc</kbd> deselect or band tool, <kbd>[</kbd> <kbd>]</kbd> brush size, <kbd>I</kbd> invert, <kbd>Ctrl Z</kbd> undo</p>
+      <p class="hint"><kbd>Space</kbd> pause, <kbd>V</kbd> columns or rows, <kbd>,</kbd> <kbd>.</kbd> angle, <kbd>F</kbd> line shape, <kbd>X</kbd> breaks, <kbd>N</kbd> new seed, <kbd>K</kbd> bake, <kbd>D</kbd> destroy, <kbd>A</kbd> add key, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>G</kbd> GIF, <kbd>C</kbd> camera, <kbd>M</kbd> key, <kbd>R</kbd> order, hold <kbd>O</kbd> original, <kbd>B</kbd> brush, <kbd>L</kbd> lasso, <kbd>E</kbd> erase, <kbd>Del</kbd> remove shape, <kbd>Esc</kbd> deselect or band tool, <kbd>[</kbd> <kbd>]</kbd> brush size, <kbd>I</kbd> invert, <kbd>Ctrl Z</kbd> undo</p>
     </aside>
     </div>
   </div>
