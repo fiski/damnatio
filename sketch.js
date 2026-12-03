@@ -1743,6 +1743,7 @@ function syncUI() {
   $('destroy').classList.toggle('active', destroying);
   $('destroy').setAttribute('aria-pressed', destroying);
   $('destroyLabel').textContent = destroying ? 'Stop damnation' : 'Damnation';
+  $('destroySub').hidden = !destroying;
   $('repent').classList.toggle('active', repenting);
   $('repent').setAttribute('aria-pressed', repenting);
   $('repentLabel').textContent = repenting ? 'Stop repentance' : 'Repentance';

@@ -94,6 +94,9 @@
   #compare { user-select: none; -webkit-user-select: none; touch-action: none; }
   #compare.active, #camera.active { border-color: var(--accent); color: var(--accent); }
   #destroy { width: 100%; user-select: none; -webkit-user-select: none; touch-action: none; background: var(--danger); border-color: var(--danger); color: var(--accent-ink); font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 12px 10px; font-size: 15px; }
+  #destroy .destroy-text { display: flex; flex-direction: column; align-items: center; line-height: 1.2; }
+  #destroy small { font-size: 11px; font-weight: 400; font-style: italic; opacity: .8; }
+  #destroy small[hidden] { display: none; }
   #destroy img { display: block; pointer-events: none; transform-origin: 50% 0; }
   #destroy.active { position: relative; z-index: 5; overflow: visible; }
   #destroy.active img { filter: url(#melt); animation: sag 2.6s ease-in-out infinite; }
@@ -340,7 +343,7 @@
 
       <div class="group">
         <span class="label">Damnation and repentance</span>
-        <button id="destroy" type="button" aria-pressed="false" title="Big scary button. It breaks the picture slowly until nobody can tell what it was. Do not cry, there is an undo."><img src="destroy-icon.svg" alt="" width="36" height="36"><span id="destroyLabel">Damnation</span></button>
+        <button id="destroy" type="button" aria-pressed="false" title="Big scary button. It breaks the picture slowly until nobody can tell what it was. Do not cry, there is an undo."><img src="destroy-icon.svg" alt="" width="36" height="36"><span class="destroy-text"><span id="destroyLabel">Damnation</span><small id="destroySub" hidden>why are you doing this...</small></span></button>
         <button id="repent" type="button" aria-pressed="false" title="Makes the picture better again, slowly. Not all the way though. Some boo boos stay forever."><img src="repentance.svg" alt="" width="36" height="36"><span id="repentLabel">Repentance</span></button>
         <label class="slider"><span>Rate</span><input id="rate" type="range" min="1" max="100" value="30"><output id="rateOut">30</output></label>
       </div>
