@@ -35,10 +35,10 @@
 
   .stage { min-width: 0; display: grid; gap: 8px; }
   .canvas-box {
-    position: relative; display: grid; place-items: center;
+    position: relative; justify-self: center; width: fit-content; max-width: 100%; display: grid; place-items: center;
     background: #0d0a08; border: 1px solid var(--line); border-radius: 4px; overflow: hidden;
   }
-  .canvas-box canvas { display: block; width: 100% !important; height: auto !important; touch-action: none; cursor: crosshair; }
+  .canvas-box canvas { display: block; width: auto !important; height: auto !important; max-width: 100%; max-height: 72vh; touch-action: none; cursor: crosshair; }
   .canvas-box.dragover { outline: 2px dashed var(--accent); outline-offset: -8px; }
   .caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; color: var(--muted); font-size: 12px; }
   .caption em { color: var(--fg); font-style: italic; }
@@ -89,15 +89,15 @@
   .check input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
 
   [hidden] { display: none !important; }
-  #overlay { position: absolute; inset: 0; height: 100% !important; pointer-events: none; }
+  #overlay { position: absolute; inset: 0; width: 100% !important; height: 100% !important; max-height: none; pointer-events: none; }
   .tools { display: grid; gap: 4px; }
   .tool-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
   .tool-row.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .tools button { padding: 9px 4px; }
   .tools button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 
-  .samples { display: grid; grid-template-columns: repeat(auto-fill, 52px); gap: 6px; }
-  .samples button { padding: 0; width: 52px; height: 52px; overflow: hidden; background: #0d0a08; }
+  .samples { display: grid; grid-template-columns: repeat(auto-fill, 76px); gap: 6px; }
+  .samples button { padding: 0; width: 76px; height: 76px; overflow: hidden; background: #0d0a08; }
   .samples img { display: block; width: 100%; height: 100%; object-fit: cover; }
   .samples button[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 

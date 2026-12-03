@@ -8,6 +8,7 @@
 // from files on disk.
 window.SAMPLES = [
   { file: 'samples/travels-in-the-air.webp', title: 'Plate from <em>Travels in the Air</em> (1871)' },
+  { file: 'samples/woman_with_a_parasol_-_madame_monet_and_her_son_1983.1.29.jpg', title: '<em>Woman with a Parasol, Madame Monet and Her Son</em>, National Gallery of Art' },
   { file: 'samples/_the_woman_that_was_2009.70.109.jpg', title: '<em>The Woman That Was</em>, National Gallery of Art' },
   { file: 'samples/sadness_tristesse_1993.71.3.jpg', title: '<em>Sadness (Tristesse)</em>, National Gallery of Art' },
   { file: 'samples/privateimages05c9bf05c9bf23-c2bd-478e-bc77-483c4a51090b__900.jpg', title: 'National Gallery of Art' },
@@ -18,5 +19,4 @@ window.SAMPLES = [
   { file: 'samples/wooden_doll_-_sadie_berman_1943.8.15535.jpg', title: '<em>Wooden Doll</em>, Sadie Berman, National Gallery of Art' },
   { file: 'samples/argenteuil_1970.17.42.jpg', title: '<em>Argenteuil</em>, National Gallery of Art' },
   { file: 'samples/the_artist_s_garden_in_argenteuil_a_corner_of_the_garden_with_dahlias_1991.27.1.jpg', title: '<em>The Artist\'s Garden in Argenteuil (A Corner of the Garden with Dahlias)</em>, National Gallery of Art' },
-  { file: 'samples/woman_with_a_parasol_-_madame_monet_and_her_son_1983.1.29.jpg', title: '<em>Woman with a Parasol, Madame Monet and Her Son</em>, National Gallery of Art' },
 ];
