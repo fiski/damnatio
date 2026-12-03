@@ -8,9 +8,14 @@
 //
 // Drawn areas (brush, lasso, rectangle, ellipse) form a mask: when any area
 // exists, only pixels inside it (or outside it, when inverted) can join a span.
+//
+// Lines can also follow a p5 noise() flow field instead of running straight,
+// and spans can be broken up further at edges (Sobel) or at random lengths.
+// The source can be a live camera (p5 createCapture), and saveGif() records the drift.
 
 const MAX_W = 1000, MAX_H = 800;      // downscale big images to keep it realtime
-const MODES = ['brightness', 'hue', 'saturation'];
+const MODES = ['brightness', 'hue', 'saturation', 'red', 'green', 'blue'];
+const GIF_FPS = 15, GIF_SECONDS = 4;
 // Canvas area colors. Defaults match the stylesheet; applyPalette() retints them per image.
 const AREA = {
   color: '#eaa45e', faint: 'rgba(234, 164, 94, .55)',
@@ -52,11 +57,20 @@ let drag = null;    // in-progress gesture
 let hover = null;   // pointer position in image pixels, for the brush ring
 let undoStack = [];
 
+// Span breaks: 1 where a new span must start (edges or random lengths), or null for none.
+let brk = null, brkKey = '';
+let edgeMag = null, edgeVersion = -1;   // Uint8Array: Sobel edge strength per pixel
+
+let cam = null, camReady = false, camTime = -1, camTimer = 0;
+let recording = false;
+
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const state = {
   angle: 90, reverse: false, mode: 0,
   paused: !!reducedMotion, auto: true, showOriginal: false,
   t: 0, lo: 60, hi: 160,
+  path: 'straight', curl: 40, scale: 160, seed: 1,
+  breaks: 'none', edge: 50, length: 60,
   tool: 'band', brush: 40, invert: false, showMask: true,
 };
 
@@ -98,8 +112,13 @@ function useImage(el) {
   const img = createImage(w, h);
   img.drawingContext.drawImage(el, 0, 0, w, h);
   img.loadPixels();
+  stopCamera();
+  adoptImage(img);
+}
 
-  W = w; H = h;
+// Make a loaded p5.Image the source: size the canvas and buffers to it and start over.
+function adoptImage(img) {
+  W = img.width; H = img.height;
   resizeCanvas(W, H, true);                         // true: no synchronous redraw with the old buffers
   srcPx = new Uint32Array(img.pixels.slice().buffer);
   origPx = srcPx.slice();
@@ -110,7 +129,73 @@ function useImage(el) {
   computeKeys();
   initMask();
   applyPalette();
+  syncUI();
   loop();
+}
+
+// ---------- camera ----------
+
+// Draw a video frame into img, mirrored like a selfie view, and read its pixels.
+function grabFrame(img, video) {
+  const ctx = img.drawingContext;
+  ctx.save();
+  ctx.setTransform(-1, 0, 0, 1, img.width, 0);
+  ctx.drawImage(video, 0, 0, img.width, img.height);
+  ctx.restore();
+  img.loadPixels();
+}
+
+function startCamera() {
+  let c;
+  try {
+    c = createCapture({ video: { width: { ideal: 960 }, height: { ideal: 720 } }, audio: false }, () => {
+      const v = c.elt;
+      if (cam !== c) { v.srcObject?.getTracks().forEach(t => t.stop()); return; }   // stopped while starting
+      clearTimeout(camTimer);
+      const s = Math.min(1, MAX_W / v.videoWidth, MAX_H / v.videoHeight);
+      const img = createImage(Math.round(v.videoWidth * s), Math.round(v.videoHeight * s));
+      grabFrame(img, v);
+      camReady = true; camTime = v.currentTime;
+      adoptImage(img);
+      $('source').textContent = 'Camera';
+      markSample(-1);
+    });
+  } catch {
+    $('source').textContent = "This browser can't open a camera here. The page needs https or localhost.";
+    return;
+  }
+  c.hide();
+  loadToken++;                                       // a pending image load must not replace the camera
+  cam = c; camReady = false;
+  $('source').textContent = 'Starting the camera. Allow access if the browser asks.';
+  camTimer = setTimeout(() => {
+    if (cam === c && !camReady) $('source').textContent = "Still waiting for the camera. Check this site's camera permission, or stop the camera.";
+  }, 8000);
+  syncUI();
+}
+
+// Stop the camera; the last frame stays as the image.
+function stopCamera() {
+  if (!cam) return;
+  clearTimeout(camTimer);
+  cam.elt.srcObject?.getTracks().forEach(t => t.stop());
+  cam.remove();
+  const wasLive = camReady;
+  cam = null; camReady = false;
+  if (wasLive) $('source').textContent = 'Camera still';
+  syncUI();
+}
+
+// Pull the newest camera frame into the source buffers, if there is one.
+function updateCamera() {
+  const v = cam.elt;
+  if (v.readyState < 2 || v.currentTime === camTime) return;
+  camTime = v.currentTime;
+  grabFrame(srcImg, v);
+  srcPx.set(new Uint32Array(srcImg.pixels.buffer));
+  origPx.set(srcPx);
+  computeKeys();
+  imageVersion++;
 }
 
 // Retint the control panel from the image: the panel takes the average color
@@ -229,11 +314,17 @@ function loadFile(file) {
 
 function computeKeys() {
   const p = srcImg.pixels, mode = MODES[state.mode];
-  keys = new Uint8Array(W * H);
+  if (!keys || keys.length !== W * H) keys = new Uint8Array(W * H);
   for (let i = 0, j = 0; i < keys.length; i++, j += 4) {
     const r = p[j], g = p[j + 1], b = p[j + 2];
     if (mode === 'brightness') {
       keys[i] = (r * 299 + g * 587 + b * 114) / 1000;
+    } else if (mode === 'red') {
+      keys[i] = r;
+    } else if (mode === 'green') {
+      keys[i] = g;
+    } else if (mode === 'blue') {
+      keys[i] = b;
     } else {
       const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
       if (mode === 'saturation') {
@@ -685,7 +776,7 @@ function sortSpan(P, from, to) {
 // to right, 90 = columns top to bottom). Each pixel lands on exactly one line:
 // along the dominant axis every step moves one pixel, and the other coordinate
 // is a rounded offset that is the same for every line, so lines never overlap.
-function buildPaths(angle) {
+function buildPaths(angle, key) {
   const rad = angle * Math.PI / 180, c = Math.cos(rad), sn = Math.sin(rad);
   const horiz = Math.abs(c) >= Math.abs(sn);
   const len = horiz ? W : H, across = horiz ? H : W;
@@ -711,13 +802,138 @@ function buildPaths(angle) {
     starts.push(from);
   }
   starts.push(n);
-  paths = { key: `${W}x${H}@${angle}`, idx, starts: Int32Array.from(starts) };
+  paths = { key, idx, starts: Int32Array.from(starts) };
+}
+
+// Curved lines that follow a p5 noise() flow field turned by up to `curl` around the angle.
+// Each line is traced from an unvisited pixel: first back upstream as far as it can go,
+// then forward along the flow, claiming pixels until it leaves the image or runs into
+// a claimed one. Every pixel ends up on exactly one line, like the straight version.
+function buildFlowPaths(key) {
+  const N = W * H, G = 4;                            // field sampled every G pixels, interpolated between
+  const gw = Math.ceil(W / G) + 1, gh = Math.ceil(H / G) + 1;
+  const fx = new Float32Array(gw * gh), fy = new Float32Array(gw * gh);
+  const base = state.angle * Math.PI / 180, swirl = (state.curl / 100) * 4 * Math.PI, sc = 1 / state.scale;
+  noiseSeed(state.seed);
+  noiseDetail(3, 0.5);
+  for (let j = 0, k = 0; j < gh; j++) {
+    for (let i = 0; i < gw; i++, k++) {
+      const a = base + (noise(i * G * sc, j * G * sc) - 0.5) * swirl;
+      fx[k] = Math.cos(a); fy[k] = Math.sin(a);
+    }
+  }
+  noiseDetail(4, 0.5);                               // p5 default
+
+  let ux = 0, uy = 0, x = 0, y = 0;
+  const sample = (px, py) => {
+    const gx = px / G, gy = py / G;
+    const i0 = Math.min(gw - 2, gx | 0), j0 = Math.min(gh - 2, gy | 0);
+    const tx = Math.min(1, gx - i0), ty = Math.min(1, gy - j0), k = j0 * gw + i0;
+    const vx = (fx[k] * (1 - tx) + fx[k + 1] * tx) * (1 - ty) + (fx[k + gw] * (1 - tx) + fx[k + gw + 1] * tx) * ty;
+    const vy = (fy[k] * (1 - tx) + fy[k + 1] * tx) * (1 - ty) + (fy[k + gw] * (1 - tx) + fy[k + gw + 1] * tx) * ty;
+    const len = Math.hypot(vx, vy) || 1;
+    ux = vx / len; uy = vy / len;
+  };
+  // Step along the field (sign 1) or against it (-1) until a different pixel is reached; -1 if off the image.
+  const advance = (sign, cur) => {
+    for (let t = 0; t < 4; t++) {
+      sample(x, y);
+      x += sign * ux * 0.7; y += sign * uy * 0.7;    // under one pixel per axis, so lines stay connected
+      if (x < 0 || y < 0 || x >= W || y >= H) return -1;
+      const p = (y | 0) * W + (x | 0);
+      if (p !== cur) return p;
+    }
+    return -1;
+  };
+
+  const visited = new Uint8Array(N), stamp = new Int32Array(N), idx = new Int32Array(N), starts = [];
+  const maxBack = 2 * (W + H);
+  let n = 0, token = 0;
+  for (let s = 0; s < N; s++) {
+    while (!visited[s]) {                            // the forward trace may miss s; try again from it
+      token++;
+      let cur = s;
+      x = s % W + 0.5; y = (s / W | 0) + 0.5;
+      stamp[s] = token;
+      for (let b = 0; b < maxBack; b++) {
+        const p = advance(-1, cur);
+        if (p < 0 || visited[p] || stamp[p] === token) break;
+        stamp[p] = token; cur = p;
+      }
+      x = cur % W + 0.5; y = (cur / W | 0) + 0.5;
+      starts.push(n);
+      visited[cur] = 1; idx[n++] = cur;
+      for (;;) {
+        const p = advance(1, cur);
+        if (p < 0 || visited[p]) break;
+        visited[p] = 1; idx[n++] = p; cur = p;
+      }
+    }
+  }
+  starts.push(n);
+  paths = { key, idx, starts: Int32Array.from(starts) };
+}
+
+const pathKey = () => state.path === 'flow'
+  ? `${W}x${H}@${state.angle}~${state.curl},${state.scale},${state.seed}`
+  : `${W}x${H}@${state.angle}`;
+
+function ensurePaths() {
+  const key = pathKey();
+  if (paths && paths.key === key) return;
+  if (state.path === 'flow') buildFlowPaths(key);
+  else buildPaths(state.angle, key);
+}
+
+// Sobel edge strength of the source brightness, 0 to 255.
+function computeEdges() {
+  const N = W * H, L = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    const p = srcPx[i];
+    L[i] = ((p & 255) * 77 + ((p >>> 8) & 255) * 150 + ((p >>> 16) & 255) * 29) >> 8;
+  }
+  if (!edgeMag || edgeMag.length !== N) edgeMag = new Uint8Array(N);
+  else edgeMag.fill(0);
+  for (let y = 1; y < H - 1; y++) {
+    for (let x = 1, i = y * W + 1; x < W - 1; x++, i++) {
+      const gx = L[i - W + 1] + 2 * L[i + 1] + L[i + W + 1] - L[i - W - 1] - 2 * L[i - 1] - L[i + W - 1];
+      const gy = L[i + W - 1] + 2 * L[i + W] + L[i + W + 1] - L[i - W - 1] - 2 * L[i - W] - L[i - W + 1];
+      const m = (Math.abs(gx) + Math.abs(gy)) >> 2;
+      edgeMag[i] = m > 255 ? 255 : m;
+    }
+  }
+  edgeVersion = imageVersion;
+}
+
+// Mark where spans must break: on strong edges, or every random number of pixels along each line.
+function ensureBreaks() {
+  if (state.breaks === 'none') { brk = null; brkKey = ''; return; }
+  const key = state.breaks === 'edges'
+    ? `e${W}x${H}:${imageVersion}:${state.edge}`
+    : `r${paths.key}:${state.length}:${state.seed}`;
+  if (brk && key === brkKey) return;
+  brkKey = key;
+  if (!brk || brk.length !== W * H) brk = new Uint8Array(W * H);
+  if (state.breaks === 'edges') {
+    if (edgeVersion !== imageVersion || !edgeMag || edgeMag.length !== W * H) computeEdges();
+    const thr = Math.round(255 - state.edge * 2.4);
+    for (let i = 0; i < brk.length; i++) brk[i] = edgeMag[i] >= thr ? 1 : 0;
+  } else {
+    brk.fill(0);
+    randomSeed(state.seed);
+    const L = state.length, P = paths.idx, starts = paths.starts;
+    for (let l = 0; l < starts.length - 1; l++) {
+      const end = starts[l + 1];
+      for (let k = starts[l] + Math.floor(random(L)); k < end; k += Math.max(2, Math.round(random(L * 0.4, L * 1.6)))) brk[P[k]] = 1;
+    }
+  }
 }
 
 function pixelSort(lo, hi) {
   outPx.set(srcPx);
-  if (!paths || paths.key !== `${W}x${H}@${state.angle}`) buildPaths(state.angle);
-  const g = gate, P = paths.idx, starts = paths.starts;
+  ensurePaths();
+  ensureBreaks();
+  const g = gate, B = brk, P = paths.idx, starts = paths.starts;
   const inSpan = idx => { const k = keys[idx]; return k >= lo && k <= hi && (!g || g[idx] === 1); };
   for (let l = 0; l < starts.length - 1; l++) {
     const end = starts[l + 1];
@@ -725,7 +941,7 @@ function pixelSort(lo, hi) {
     while (i < end) {
       if (!inSpan(P[i])) { i++; continue; }
       let j = i + 1;
-      while (j < end && inSpan(P[j])) j++;
+      while (j < end && inSpan(P[j]) && !(B && B[P[j]])) j++;
       sortSpan(P, i, j);
       i = j;
     }
@@ -736,7 +952,8 @@ function pixelSort(lo, hi) {
 
 // Keep the current result as the new source, so the next sort stacks on top of it.
 function bake() {
-  if (!srcPx || state.showOriginal) return;
+  if (!srcPx || state.showOriginal || recording) return;
+  stopCamera();                                      // baking freezes the camera on this frame
   pixelSort(state.lo, state.hi);                     // make sure outPx matches the current settings
   setSource(outPx);
   baked++;
@@ -765,23 +982,45 @@ function downloadPNG() {
   if (!state.showOriginal) pixelSort(state.lo, state.hi);
   new Uint32Array(out.data.buffer).set(state.showOriginal ? origPx : outPx);
   ctx.putImageData(out, 0, 0);
-  const base = ($('source').textContent.replace(/^Sample: /, '').replace(/\.[a-z0-9]+$/i, '') || 'image')
-    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'image';
   c.toBlob(blob => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `${base}-sorted.png`;
+    a.download = `${fileBase()}-sorted.png`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }, 'image/png');
+}
+
+function fileBase() {
+  return ($('source').textContent.replace(/^Sample: /, '').replace(/\.[a-z0-9]+$/i, '') || 'image')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'image';
+}
+
+// Record a few seconds of the drifting sort with p5's saveGif(). It redraws frame by frame
+// at GIF_FPS, so draw() advances time by a fixed step while recording.
+async function recordGif() {
+  if (!srcPx || recording) return;
+  recording = true;
+  if (state.auto) state.paused = false;
+  syncUI();
+  frameRate(GIF_FPS);
+  try {
+    await saveGif(`${fileBase()}-sorted`, GIF_SECONDS, { silent: true });
+  } finally {
+    frameRate(60);
+    recording = false;
+    lastSignature = '';                              // saveGif clears the canvas when it finishes
+    syncUI();
+  }
 }
 
 // ---------- frame loop ----------
 
 function draw() {
   if (!srcPx) return;                                // image still loading
+  if (cam && camReady) updateCamera();
   if (!state.paused && state.auto) {
-    state.t += deltaTime / 1000;
+    state.t += recording ? 1 / GIF_FPS : deltaTime / 1000;
     const t = state.t;
     state.lo = Math.round(30 + 120 * (0.5 + 0.5 * Math.sin(t * 0.7)));
     state.hi = Math.round(Math.min(255, state.lo + 40 + 100 * (0.5 + 0.5 * Math.sin(t * 0.43 + 1))));
@@ -791,8 +1030,11 @@ function draw() {
   if (overlayDirty) { overlayDirty = false; renderOverlay(); }
 
   // Only re-sort when something that affects the output changed.
-  const sig = [state.lo, state.hi, state.angle, state.reverse, state.mode, state.showOriginal, imageVersion, maskVersion].join();
-  if (sig === lastSignature) return;
+  const sig = [
+    state.lo, state.hi, state.angle, state.reverse, state.mode, state.showOriginal, imageVersion, maskVersion,
+    state.path, state.curl, state.scale, state.seed, state.breaks, state.edge, state.length,
+  ].join();
+  if (sig === lastSignature && !recording) return;   // saveGif clears the canvas, so always draw while recording
   lastSignature = sig;
 
   const t0 = performance.now();
@@ -845,6 +1087,15 @@ function bindUI() {
   $('bake').addEventListener('click', bake);
   $('reset').addEventListener('click', resetImage);
   $('download').addEventListener('click', downloadPNG);
+  $('gif').addEventListener('click', recordGif);
+  $('camera').addEventListener('click', () => (cam ? stopCamera() : startCamera()));
+  document.querySelectorAll('[data-path]').forEach(b => b.addEventListener('click', () => { state.path = b.dataset.path; syncUI(); }));
+  document.querySelectorAll('[data-breaks]').forEach(b => b.addEventListener('click', () => { state.breaks = b.dataset.breaks; syncUI(); }));
+  $('curl').addEventListener('input', e => { state.curl = +e.target.value; syncUI(); });
+  $('scale').addEventListener('input', e => { state.scale = +e.target.value; syncUI(); });
+  $('edge').addEventListener('input', e => { state.edge = +e.target.value; syncUI(); });
+  $('length').addEventListener('input', e => { state.length = +e.target.value; syncUI(); });
+  document.querySelectorAll('.reseed').forEach(b => b.addEventListener('click', reseed));
   document.querySelectorAll('[data-rev]').forEach(b => b.addEventListener('click', () => { state.reverse = b.dataset.rev === '1'; syncUI(); }));
   document.querySelectorAll('[data-tool]').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
 
@@ -913,6 +1164,11 @@ function bindUI() {
     switch (key) {
       case ' ': e.preventDefault(); togglePause(); break;
       case 'v': setAngle(state.angle === 90 ? 0 : 90); break;
+      case 'f': state.path = state.path === 'flow' ? 'straight' : 'flow'; syncUI(); break;
+      case 'x': state.breaks = { none: 'edges', edges: 'random', random: 'none' }[state.breaks]; syncUI(); break;
+      case 'n': reseed(); break;
+      case 'c': cam ? stopCamera() : startCamera(); break;
+      case 'g': recordGif(); break;
       case 'k': bake(); break;
       case ',': setAngle(state.angle - 5); break;
       case '.': setAngle(state.angle + 5); break;
@@ -945,7 +1201,13 @@ function setAngle(a) {
 
 function setMode(m) {
   state.mode = m;
-  computeKeys();
+  if (srcImg) computeKeys();
+  syncUI();
+}
+
+// New noise field for flow lines and new random span lengths.
+function reseed() {
+  state.seed = 1 + Math.floor(Math.random() * 1e6);
   syncUI();
 }
 
@@ -955,6 +1217,19 @@ function syncUI() {
   document.querySelectorAll('[data-dir]').forEach(b => b.setAttribute('aria-pressed', state.angle === (b.dataset.dir === 'v' ? 90 : 0)));
   $('angle').value = state.angle; $('angleOut').textContent = state.angle + '°';
   $('reset').disabled = !baked;
+  document.querySelectorAll('[data-path]').forEach(b => b.setAttribute('aria-pressed', b.dataset.path === state.path));
+  $('flowRows').hidden = state.path !== 'flow';
+  $('curl').value = state.curl; $('curlOut').textContent = state.curl;
+  $('scale').value = state.scale; $('scaleOut').textContent = state.scale;
+  document.querySelectorAll('[data-breaks]').forEach(b => b.setAttribute('aria-pressed', b.dataset.breaks === state.breaks));
+  $('edgeRow').hidden = state.breaks !== 'edges';
+  $('lengthRow').hidden = state.breaks !== 'random';
+  $('edge').value = state.edge; $('edgeOut').textContent = state.edge;
+  $('length').value = state.length; $('lengthOut').textContent = state.length;
+  $('camera').textContent = cam ? 'Stop camera' : 'Use camera';
+  $('camera').classList.toggle('active', !!cam);
+  $('gif').disabled = recording || !srcPx;
+  $('gif').textContent = recording ? 'Recording GIF' : `Record ${GIF_SECONDS} s GIF`;
   document.querySelectorAll('[data-rev]').forEach(b => b.setAttribute('aria-pressed', (b.dataset.rev === '1') === state.reverse));
   document.querySelectorAll('[data-tool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === state.tool));
   $('auto').checked = state.auto;
@@ -979,7 +1254,8 @@ function updateReadout() {
   $('readout').innerHTML =
     `image <b>${W} x ${H}</b><br>` +
     `band <b>${state.lo} to ${state.hi}</b> ${MODES[state.mode]}<br>` +
-    `angle <b>${state.angle}°</b>, passes baked <b>${baked}</b><br>` +
+    `angle <b>${state.angle}°</b> ${state.path === 'flow' ? 'flow' : 'straight'}, passes baked <b>${baked}</b><br>` +
+    `breaks <b>${state.breaks === 'none' ? 'none' : state.breaks === 'edges' ? 'at edges' : 'random'}</b>, lines <b>${paths ? paths.starts.length - 1 : 0}</b><br>` +
     `areas <b>${maskCount ? share.toFixed(1) + '%' : 'none, whole image'}</b><br>` +
     `sort <b>${lastSortMs.toFixed(1)} ms</b> per frame`;
 }
