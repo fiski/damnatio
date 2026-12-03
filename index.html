@@ -53,6 +53,16 @@
   .canvas-box.dragover { outline: 2px dashed var(--accent); outline-offset: -8px; }
   .caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; color: var(--muted); font-size: 12px; }
   .caption em { color: var(--fg); font-style: italic; }
+  /* the radio: a hidden SoundCloud widget driven by three text buttons */
+  .radio-group { margin-top: 12px; gap: 6px; }
+  .radio { display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; font-size: 12px; }
+  .radio button { padding: 5px 8px; font-size: 12px; border-color: var(--line); color: var(--muted); }
+  .radio button:hover:not(:disabled) { border-color: var(--muted); color: var(--fg); }
+  .radio button.on { color: var(--accent); }
+  .radio a { color: var(--muted); text-decoration: none; margin-left: 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+  .radio a:hover { color: var(--fg); text-decoration: underline; }
+  .radio-vol { max-width: 300px; grid-template-columns: 52px minmax(0, 1fr) 34px; }
+  .radio-frame { position: fixed; left: -9999px; top: 0; width: 1px; height: 1px; border: 0; }
 
   .panel {
     background: var(--panel); border: 1px solid var(--line); border-radius: 4px;
@@ -169,7 +179,19 @@
       <div class="caption">
         <span id="source">Loading sample</span>
       </div>
+      <iframe id="radioFrame" class="radio-frame" title="SoundCloud player" allow="autoplay" tabindex="-1" aria-hidden="true"
+        src="https://w.soundcloud.com/player/?url=https%3A//soundcloud.com/jaromir-kostusiewicz/sets/duster&auto_play=false&visual=false&show_artwork=false"></iframe>
       <div class="samples" id="samples" role="group" aria-label="Sample images"></div>
+      <div class="group radio-group">
+        <span class="label">Fitting crap music</span>
+        <span class="radio" id="radio">
+          <button type="button" id="radioPrev" title="Previous track" disabled>prev</button>
+          <button type="button" id="radioPlay" disabled>play</button>
+          <button type="button" id="radioNext" title="Next track" disabled>next</button>
+          <a id="radioTrack" href="https://soundcloud.com/jaromir-kostusiewicz/sets/duster" target="_blank" rel="noopener">loading playlist</a>
+        </span>
+        <label class="slider radio-vol"><span>Volume</span><input id="radioVol" type="range" min="0" max="100" value="60"><output id="radioVolOut">60</output></label>
+      </div>
     </section>
 
     <div class="panels">
@@ -347,3 +369,70 @@
 <script src="sample-image.js"></script>
 <script src="samples/list.js"></script>
 <script src="sketch.js"></script>
+<script src="https://w.soundcloud.com/player/api.js"></script>
+<script>
+  // Radio: the SoundCloud widget plays the "duster" set offscreen; these buttons drive it.
+  (() => {
+    if (!window.SC) { document.getElementById('radioTrack').textContent = 'playlist unavailable'; return; }
+    const widget = SC.Widget(document.getElementById('radioFrame'));
+    const E = SC.Widget.Events;
+    const play = document.getElementById('radioPlay');
+    const prev = document.getElementById('radioPrev');
+    const next = document.getElementById('radioNext');
+    const track = document.getElementById('radioTrack');
+
+    const showTrack = () => widget.getCurrentSound(s => {
+      if (!s) return;
+      track.textContent = (s.user ? s.user.username + ' - ' : '') + s.title;
+      track.href = s.permalink_url || track.href;
+      track.title = track.textContent;
+    });
+    const setPlaying = on => { play.textContent = on ? 'pause' : 'play'; play.classList.toggle('on', on); };
+
+    // Autoplay: browsers block sound until the first click or key. A blocked attempt still
+    // fires PLAY, so only trust actual progress. Until audio really moves, every click or key
+    // anywhere on the page retries (pause first so the widget doesn't treat it as a no-op).
+    let audible = false, lastPos = -1, userPaused = false;
+    const tryPlay = () => { widget.pause(); widget.play(); };
+    const kick = e => {
+      if (audible || userPaused) return;
+      if (e.target.closest && e.target.closest('#radio')) return;
+      tryPlay();
+    };
+    ['pointerdown', 'keydown'].forEach(t => document.addEventListener(t, kick, { capture: true }));
+
+    // Volume: remembered per browser when storage is available.
+    const vol = document.getElementById('radioVol');
+    const volOut = document.getElementById('radioVolOut');
+    try { const v = localStorage.getItem('radioVol'); if (v !== null) vol.value = v; } catch (e) {}
+    const applyVol = () => {
+      volOut.textContent = vol.value;
+      widget.setVolume(+vol.value);
+      try { localStorage.setItem('radioVol', vol.value); } catch (e) {}
+    };
+    volOut.textContent = vol.value;
+    vol.addEventListener('input', applyVol);
+
+    widget.bind(E.READY, () => {
+      [play, prev, next].forEach(b => b.disabled = false);
+      widget.setVolume(+vol.value);
+      showTrack();
+      widget.play();
+    });
+    widget.bind(E.PLAY_PROGRESS, d => {
+      if (d.currentPosition > 0 && d.currentPosition !== lastPos && !audible) { audible = true; setPlaying(true); }
+      lastPos = d.currentPosition;
+    });
+    widget.bind(E.PLAY, showTrack);
+    widget.bind(E.PAUSE, () => { audible = false; setPlaying(false); });
+    widget.bind(E.FINISH, () => { audible = false; setPlaying(false); });
+    widget.bind(E.ERROR, () => { track.textContent = 'track unavailable, skipping'; widget.next(); });
+
+    play.addEventListener('click', () => {
+      if (audible) { userPaused = true; widget.pause(); }
+      else { userPaused = false; tryPlay(); }
+    });
+    prev.addEventListener('click', () => { userPaused = false; widget.prev(); });
+    next.addEventListener('click', () => widget.next());
+  })();
+</script>
