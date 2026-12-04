@@ -114,6 +114,7 @@ const state = {
   rgrad: false, ramt: 80, rfeather: 50,              // radial gradient on, its shift, and how much of it fades (percent)
   rinvert: false,                                    // radial shifts outside the circle instead of inside
   rx1: 500, ry1: 500, rx2: 700, ry2: 500,            // radial centre and a point on its outer ring, in thousandths
+  ascii: false, cell: 8, strokes: 50,                // draw the frame as text cells; cell width in pixels; how readily edges become strokes
 };
 
 const $ = id => document.getElementById(id);
@@ -131,6 +132,7 @@ function setup() {
   bindUI();
   loadKeys();
   syncUI();
+  document.fonts?.ready.then(() => { lastSignature = ''; if (srcPx) redraw(); });   // text cells drawn before the font arrived
   noLoop();                                          // start the loop once an image is in
   loadSample(0);
 }
@@ -1560,10 +1562,14 @@ function downloadPNG() {
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const ctx = c.getContext('2d');
-  const out = ctx.createImageData(W, H);
   if (!state.showOriginal) pixelSort(state.lo, state.hi);
-  new Uint32Array(out.data.buffer).set(state.showOriginal ? origPx : outPx);
-  ctx.putImageData(out, 0, 0);
+  const px = state.showOriginal ? origPx : outPx;
+  if (state.ascii) renderAscii(ctx, px, W, H);
+  else {
+    const out = ctx.createImageData(W, H);
+    new Uint32Array(out.data.buffer).set(px);
+    ctx.putImageData(out, 0, 0);
+  }
   c.toBlob(blob => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -1599,6 +1605,74 @@ async function recordGif() {
   }
 }
 
+// ---------- text cells ----------
+
+// The way ASCII Reef (github.com/a0s/ascii-reef, MIT) draws: the picture becomes a grid of
+// text cells. A flat cell takes a glyph from a ramp that runs from light to heavy, tinted with
+// the cell's own colour. A cell on an edge takes the stroke that runs along the edge instead.
+const ASCII_RAMP = ' .:;-=+io*#08&%@$';
+const ASCII_BG = '#0d0a08';
+let asciiGrid = null;   // per cell luma, reused between frames
+
+// Which character continues a line running in direction (dx, dy). y points down.
+function strokeGlyph(dx, dy) {
+  const ax = Math.abs(dx), ay = Math.abs(dy);
+  if (ay < 0.42 * ax) return '-';
+  if (ax < 0.42 * ay) return '|';
+  return dx * dy < 0 ? '/' : '\\';
+}
+
+function renderAscii(ctx, px, w, h) {
+  const cw = state.cell, ch = Math.round(cw * 5 / 3);   // monospace cells are taller than wide
+  const cols = Math.ceil(w / cw), rows = Math.ceil(h / ch), n = cols * rows;
+  if (!asciiGrid || asciiGrid.length !== n * 4) asciiGrid = new Float32Array(n * 4);
+  const G = asciiGrid;   // r, g, b, luma per cell
+  for (let r = 0, c0 = 0; r < rows; r++) {
+    const y0 = r * ch, y1 = Math.min(h, y0 + ch);
+    for (let c = 0; c < cols; c++, c0 += 4) {
+      const x0 = c * cw, x1 = Math.min(w, x0 + cw);
+      let R = 0, Gs = 0, B = 0, k = 0;
+      for (let y = y0; y < y1; y += 2) {               // every other pixel is plenty for an average
+        for (let x = x0, i = y * w + x0; x < x1; x += 2, i += 2) {
+          const p = px[i];
+          R += p & 255; Gs += (p >>> 8) & 255; B += (p >>> 16) & 255; k++;
+        }
+      }
+      k = k || 1;
+      R /= k; Gs /= k; B /= k;
+      G[c0] = R; G[c0 + 1] = Gs; G[c0 + 2] = B;
+      G[c0 + 3] = (R * 77 + Gs * 150 + B * 29) / 65280;   // 0 to 1
+    }
+  }
+  ctx.save();
+  ctx.fillStyle = ASCII_BG;
+  ctx.fillRect(0, 0, w, h);
+  ctx.font = `600 ${ch}px "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const L = (c, r) => G[((r < 0 ? 0 : r >= rows ? rows - 1 : r) * cols + (c < 0 ? 0 : c >= cols ? cols - 1 : c)) * 4 + 3];
+  const edgeAt = 0.05 + (100 - state.strokes) / 100 * 0.9;   // Sobel strength needed for a stroke
+  const top = ASCII_RAMP.length - 1;
+  let lastFill = '';
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const o = (r * cols + c) * 4, l = G[o + 3];
+      const gx = L(c + 1, r - 1) + 2 * L(c + 1, r) + L(c + 1, r + 1) - L(c - 1, r - 1) - 2 * L(c - 1, r) - L(c - 1, r + 1);
+      const gy = L(c - 1, r + 1) + 2 * L(c, r + 1) + L(c + 1, r + 1) - L(c - 1, r - 1) - 2 * L(c, r - 1) - L(c + 1, r - 1);
+      let g;
+      if (state.strokes > 0 && Math.abs(gx) + Math.abs(gy) > edgeAt * 4) g = strokeGlyph(-gy, gx);   // the edge runs across the gradient
+      else g = ASCII_RAMP[Math.min(top, Math.round(Math.pow(l, 0.85) * top))];
+      if (g === ' ') continue;
+      // a glyph covers little of its cell, so lift the colour towards full strength to keep the picture readable
+      const lift = 1.15 + 0.6 * (1 - l);
+      const fill = `rgb(${Math.min(255, G[o] * lift + 18) | 0},${Math.min(255, G[o + 1] * lift + 18) | 0},${Math.min(255, G[o + 2] * lift + 18) | 0})`;
+      if (fill !== lastFill) { ctx.fillStyle = fill; lastFill = fill; }
+      ctx.fillText(g, c * cw + cw / 2, r * ch + ch / 2);
+    }
+  }
+  ctx.restore();
+}
+
 // ---------- frame loop ----------
 
 function draw() {
@@ -1631,6 +1705,7 @@ function draw() {
     state.sortBy, state.spanDir, state.split,
     state.grad || state.rgrad ? GRAD_FIELDS.map(k => state[k]) : '',
     state.path === 'wave' ? [state.amp, state.waves, state.wnoise, state.phase.toFixed(2)] : '',
+    state.ascii ? [state.cell, state.strokes] : '',
   ].join();
   if (sig === lastSignature && !recording) return;   // saveGif clears the canvas, so always draw while recording
   lastSignature = sig;
@@ -1640,9 +1715,12 @@ function draw() {
   else pixelSort(state.lo, state.hi);
   lastSortMs = performance.now() - t0;
 
-  loadPixels();
-  new Uint32Array(pixels.buffer).set(outPx);
-  updatePixels();
+  if (state.ascii) renderAscii(drawingContext, outPx, W, H);
+  else {
+    loadPixels();
+    new Uint32Array(pixels.buffer).set(outPx);
+    updatePixels();
+  }
   updateReadout();
 }
 
@@ -1851,6 +1929,8 @@ function bindUI() {
   $('destroy').addEventListener('click', () => setDestroying(!destroying));
   $('repent').addEventListener('click', () => setRepenting(!repenting));
   $('rate').addEventListener('input', e => { state.rate = +e.target.value; syncUI(); });
+  $('ascii').addEventListener('change', e => { state.ascii = e.target.checked; syncUI(); });
+  ['cell', 'strokes'].forEach(id => $(id).addEventListener('input', e => { state[id] = +e.target.value; syncUI(); }));
 
   // Canvas drag: sets the band (x = low, y = high) or draws areas, depending on the tool
   const canvas = document.querySelector('#stage canvas');
@@ -1933,6 +2013,7 @@ function bindUI() {
       case 'e': setTool('erase'); break;
       case 't': setTool('grad'); break;
       case 'u': setTool('radial'); break;
+      case 'h': state.ascii = !state.ascii; syncUI(); break;
       case 'escape': if (selected) { selected = null; overlayDirty = true; } else setTool('band'); break;
       case 'delete': case 'backspace':
         if (isGradTool(state.tool)) { e.preventDefault(); removeGrad(state.tool); }
@@ -1992,6 +2073,10 @@ function syncUI() {
   $('repent').setAttribute('aria-pressed', repenting);
   $('repentLabel').textContent = repenting ? 'Stop repentance' : 'Repentance';
   $('rate').value = state.rate; $('rateOut').textContent = state.rate;
+  $('ascii').checked = state.ascii;
+  $('asciiRows').hidden = !state.ascii;
+  $('cell').value = state.cell; $('cellOut').textContent = state.cell;
+  $('strokes').value = state.strokes; $('strokesOut').textContent = state.strokes;
   document.querySelectorAll('[data-path]').forEach(b => b.setAttribute('aria-pressed', b.dataset.path === state.path));
   $('flowRows').hidden = state.path !== 'flow';
   $('curl').value = state.curl; $('curlOut').textContent = state.curl;
@@ -2049,5 +2134,6 @@ function updateReadout() {
     `breaks <b>${state.breaks === 'none' ? 'none' : state.breaks === 'edges' ? 'at edges' : 'random'}</b>, lines <b>${paths ? paths.starts.length - 1 : 0}</b><br>` +
     `keys <b>${keyframes.length || 'none'}</b>${keyframes.length >= 2 ? `, ${state.step.toFixed(1)}s each` : ''}<br>` +
     `areas <b>${maskCount ? share.toFixed(1) + '%' : 'none, whole image'}</b>, gradients <b>${[state.grad && 'linear ' + signed(state.gamt), state.rgrad && 'radial ' + signed(state.ramt) + (state.rinvert ? ' outside' : '')].filter(Boolean).join(', ') || 'none'}</b><br>` +
+    `${state.ascii ? `text cells <b>${Math.ceil(W / state.cell)} x ${Math.ceil(H / Math.round(state.cell * 5 / 3))}</b><br>` : ''}` +
     `sort <b>${lastSortMs.toFixed(1)} ms</b> per frame`;
 }

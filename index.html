@@ -364,6 +364,15 @@
       </div>
 
       <div class="group">
+        <span class="label">Text</span>
+        <label class="check" title="Turns the picture into letters. Like a typewriter. Ask your grandmother what that is."><input id="ascii" type="checkbox"> Draw with characters</label>
+        <div class="group" id="asciiRows" hidden>
+          <label class="slider"><span>Cell</span><input id="cell" type="range" min="4" max="24" value="8"><output id="cellOut">8</output></label>
+          <label class="slider"><span>Strokes</span><input id="strokes" type="range" min="0" max="100" value="50"><output id="strokesOut">50</output></label>
+          <p class="hint">Character drawing borrowed from <a href="https://github.com/a0s/ascii-reef" target="_blank" rel="noopener">ASCII Reef</a>. Flat parts get a letter by brightness, edges get a line that follows them.</p>
+        </div>
+      </div>
+      <div class="group">
         <span class="label">Image</span>
         <div class="row">
           <button id="download" type="button">Download PNG</button>
@@ -377,7 +386,7 @@
       </div>
 
       <div class="readout" id="readout">Loading</div>
-      <p class="hint">These are buttons on your keyboard. The keyboard is the flat thing with letters on it. <kbd>Space</kbd> pause, <kbd>V</kbd> columns or rows, <kbd>,</kbd> <kbd>.</kbd> angle, <kbd>F</kbd> line shape, <kbd>X</kbd> breaks, <kbd>N</kbd> new seed, <kbd>K</kbd> bake, <kbd>D</kbd> damnation, <kbd>P</kbd> repentance, <kbd>A</kbd> add key, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>G</kbd> GIF, <kbd>C</kbd> camera, <kbd>M</kbd> key, <kbd>R</kbd> order, <kbd>W</kbd> each span, hold <kbd>O</kbd> original, <kbd>B</kbd> brush, <kbd>L</kbd> lasso, <kbd>E</kbd> erase, <kbd>T</kbd> linear gradient, <kbd>U</kbd> radial gradient, <kbd>Del</kbd> remove shape or gradient, <kbd>Esc</kbd> deselect or band tool, <kbd>[</kbd> <kbd>]</kbd> brush size, <kbd>I</kbd> invert, <kbd>Ctrl Z</kbd> undo</p>
+      <p class="hint">These are buttons on your keyboard. The keyboard is the flat thing with letters on it. <kbd>Space</kbd> pause, <kbd>V</kbd> columns or rows, <kbd>,</kbd> <kbd>.</kbd> angle, <kbd>F</kbd> line shape, <kbd>X</kbd> breaks, <kbd>N</kbd> new seed, <kbd>K</kbd> bake, <kbd>D</kbd> damnation, <kbd>P</kbd> repentance, <kbd>A</kbd> add key, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>G</kbd> GIF, <kbd>C</kbd> camera, <kbd>M</kbd> key, <kbd>R</kbd> order, <kbd>W</kbd> each span, hold <kbd>O</kbd> original, <kbd>B</kbd> brush, <kbd>L</kbd> lasso, <kbd>E</kbd> erase, <kbd>T</kbd> linear gradient, <kbd>U</kbd> radial gradient, <kbd>H</kbd> characters, <kbd>Del</kbd> remove shape or gradient, <kbd>Esc</kbd> deselect or band tool, <kbd>[</kbd> <kbd>]</kbd> brush size, <kbd>I</kbd> invert, <kbd>Ctrl Z</kbd> undo</p>
     </aside>
     </div>
   </div>
