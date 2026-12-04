@@ -1870,6 +1870,9 @@ function setShowOriginal(on) {
   overlayDirty = true;
 }
 
+// Sliders that just store their value in state[id] and show it unformatted in #<id>Out.
+const PLAIN_SLIDERS = ['curl', 'scale', 'amp', 'waves', 'wnoise', 'speed', 'edge', 'length', 'rate', 'cell', 'strokes'];
+
 function bindUI() {
   $('play').addEventListener('click', togglePause);
 
@@ -1883,11 +1886,7 @@ function bindUI() {
   $('camera').addEventListener('click', () => (cam ? stopCamera() : startCamera()));
   document.querySelectorAll('[data-path]').forEach(b => b.addEventListener('click', () => { state.path = b.dataset.path; syncUI(); }));
   document.querySelectorAll('[data-breaks]').forEach(b => b.addEventListener('click', () => { state.breaks = b.dataset.breaks; syncUI(); }));
-  $('curl').addEventListener('input', e => { state.curl = +e.target.value; syncUI(); });
-  $('scale').addEventListener('input', e => { state.scale = +e.target.value; syncUI(); });
-  ['amp', 'waves', 'wnoise', 'speed'].forEach(id => $(id).addEventListener('input', e => { state[id] = +e.target.value; syncUI(); }));
-  $('edge').addEventListener('input', e => { state.edge = +e.target.value; syncUI(); });
-  $('length').addEventListener('input', e => { state.length = +e.target.value; syncUI(); });
+  PLAIN_SLIDERS.forEach(id => $(id).addEventListener('input', e => { state[id] = +e.target.value; syncUI(); }));
   document.querySelectorAll('.reseed').forEach(b => b.addEventListener('click', reseed));
   document.querySelectorAll('[data-rev]').forEach(b => b.addEventListener('click', () => { state.reverse = b.dataset.rev === '1'; syncUI(); }));
   document.querySelectorAll('[data-tool]').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
@@ -1927,9 +1926,7 @@ function bindUI() {
 
   $('destroy').addEventListener('click', () => setDestroying(!destroying));
   $('repent').addEventListener('click', () => setRepenting(!repenting));
-  $('rate').addEventListener('input', e => { state.rate = +e.target.value; syncUI(); });
   $('ascii').addEventListener('change', e => { state.ascii = e.target.checked; syncUI(); });
-  ['cell', 'strokes'].forEach(id => $(id).addEventListener('input', e => { state[id] = +e.target.value; syncUI(); }));
 
   // Canvas drag: sets the band (x = low, y = high) or draws areas, depending on the tool
   const canvas = document.querySelector('#stage canvas');
@@ -2056,6 +2053,7 @@ function reseed() {
 }
 
 function syncUI() {
+  for (const id of PLAIN_SLIDERS) { $(id).value = state[id]; $(id + 'Out').textContent = state[id]; }
   $('play').textContent = state.auto && !state.paused ? 'Pause' : 'Play';
   document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.mode === state.mode));
   document.querySelectorAll('[data-dir]').forEach(b => b.setAttribute('aria-pressed', state.angle === (b.dataset.dir === 'v' ? 90 : 0)));
@@ -2071,22 +2069,14 @@ function syncUI() {
   $('repent').classList.toggle('active', repenting);
   $('repent').setAttribute('aria-pressed', repenting);
   $('repentLabel').textContent = repenting ? 'Stop repentance' : 'Repentance';
-  $('rate').value = state.rate; $('rateOut').textContent = state.rate;
   $('ascii').checked = state.ascii;
   $('asciiRows').hidden = !state.ascii;
-  $('cell').value = state.cell; $('cellOut').textContent = state.cell;
-  $('strokes').value = state.strokes; $('strokesOut').textContent = state.strokes;
   document.querySelectorAll('[data-path]').forEach(b => b.setAttribute('aria-pressed', b.dataset.path === state.path));
   $('flowRows').hidden = state.path !== 'flow';
-  $('curl').value = state.curl; $('curlOut').textContent = state.curl;
-  $('scale').value = state.scale; $('scaleOut').textContent = state.scale;
   $('waveRows').hidden = state.path !== 'wave';
-  for (const id of ['amp', 'waves', 'wnoise', 'speed']) { $(id).value = state[id]; $(id + 'Out').textContent = state[id]; }
   document.querySelectorAll('[data-breaks]').forEach(b => b.setAttribute('aria-pressed', b.dataset.breaks === state.breaks));
   $('edgeRow').hidden = state.breaks !== 'edges';
   $('lengthRow').hidden = state.breaks !== 'random';
-  $('edge').value = state.edge; $('edgeOut').textContent = state.edge;
-  $('length').value = state.length; $('lengthOut').textContent = state.length;
   $('camera').textContent = cam ? 'Stop camera' : 'Use camera';
   $('camera').classList.toggle('active', !!cam);
   $('gif').disabled = recording || !srcPx;
