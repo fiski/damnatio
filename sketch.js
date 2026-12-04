@@ -97,11 +97,11 @@ let keyframes = [], curKey = -1;
 let destroying = false, decayT = 0, hitAcc = 0;   // Destroy: automated decay baked into the source
 let repenting = false, healT = 0, healTarget = null;   // Repentance: heal back toward the original, scarred
 
-const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 const state = {
   angle: 90, reverse: false, mode: 0,
   sortBy: -1, spanDir: 'same', split: 0,           // order key (-1 = same as mode), per span flips, channel split in degrees
-  paused: !!reducedMotion, auto: true, showOriginal: false,
+  paused: !!reduceMotion?.matches, auto: true, showOriginal: false,
   t: 0, lo: 60, hi: 160,
   path: 'straight', curl: 40, scale: 160, seed: 1,
   amp: 40, waves: 3, wnoise: 20, speed: 20, phase: 0,   // wave lines; phase drifts at speed while playing
@@ -1445,9 +1445,8 @@ function destroyStep(dt) {
 
 // Melt the Destroy button icon while destroying: the drip noise drifts over time and
 // pulls harder as the decay level rises.
-const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 function meltIcon() {
-  const t = reduceMotion.matches ? 0 : millis() / 1000;
+  const t = reduceMotion?.matches ? 0 : millis() / 1000;
   $('meltNoise').setAttribute('baseFrequency', `${(0.16 + 0.03 * Math.sin(t * 0.9)).toFixed(4)} ${(0.02 + 0.012 * Math.sin(t * 1.7)).toFixed(4)}`);
   $('meltMap').setAttribute('scale', (16 + 110 * decayLevel()).toFixed(1));
 }
