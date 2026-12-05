@@ -1,5 +1,9 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Damnatio</title>
-<meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&display=swap">
@@ -166,6 +170,8 @@
 
   @media (prefers-reduced-motion: reduce) { button, .panel { transition: none; } #destroy.active img, #repent.active img { animation: none; } }
 </style>
+</head>
+<body>
 
 <!-- Destroy icon melt: noise pulls columns of the icon downward by uneven amounts; sketch.js animates it -->
 <svg width="0" height="0" style="position: absolute" aria-hidden="true" focusable="false">
@@ -393,7 +399,16 @@
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
-<script src="sample-image.js"></script>
+<script>
+  // The embedded first sample is only needed when the page is opened from disk, where
+  // browsers block reading pixels from files. A script added while parsing still runs before
+  // the load event, so it is in place when p5 calls setup().
+  if (location.protocol === 'file:') {
+    const s = document.createElement('script');
+    s.src = 'sample-image.js';
+    document.head.appendChild(s);
+  }
+</script>
 <script src="samples/list.js"></script>
 <script src="sketch.js"></script>
 <script src="https://w.soundcloud.com/player/api.js"></script>
@@ -443,3 +458,5 @@
     next.addEventListener('click', () => widget.next());
   })();
 </script>
+</body>
+</html>
