@@ -337,7 +337,10 @@ function buildSamplePicker() {
     label.innerHTML = sample.title;
     b.title = b.ariaLabel = label.textContent;
     const img = document.createElement('img');
-    img.src = sample.file; img.alt = ''; img.loading = 'lazy';
+    // small square thumbnail from samples/thumbs; the full picture if there isn't one
+    img.src = sample.file.replace(/^samples\/(.*)\.[^.]+$/, 'samples/thumbs/$1.webp');
+    img.onerror = () => { img.onerror = null; img.src = sample.file; };
+    img.alt = ''; img.loading = 'lazy';
     b.appendChild(img);
     b.addEventListener('click', () => loadSample(i));
     box.appendChild(b);

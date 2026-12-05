@@ -2,6 +2,10 @@
 // To add one: put the file in this folder and add a line below.
 // `title` is shown in the caption under the image.
 //
+// Thumbnails: the picker shows samples/thumbs/<same name>.webp, a 152px square
+// (76px buttons, twice that for sharp screens). Without one it falls back to the
+// full picture, which works but downloads the whole file just for the button.
+//
 // The first sample is also embedded in ../sample-image.js, so the page works when
 // index.html is opened straight from disk. The others need the page served over
 // http (the live site, or a local server), because browsers block reading pixels
