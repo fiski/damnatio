@@ -166,6 +166,12 @@
   .hint { margin: 0; color: var(--muted); font-size: 12px; }
   .readout { font: 12px/1.6 var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; border-top: 1px solid var(--line); padding-top: 12px; }
   .readout b { color: var(--fg); font-weight: 500; }
+  .keys summary { cursor: pointer; list-style-position: inside; }
+  .keys summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .keys[open] summary { margin-bottom: 8px; }
+  .keys dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 10px; margin: 8px 0 0; font-size: 12px; }
+  .keys dt { white-space: nowrap; color: var(--muted); }
+  .keys dd { margin: 0; color: var(--muted); }
   kbd { font: 11px var(--mono); border: 1px solid var(--line); border-radius: 2px; padding: 0 4px; color: var(--fg); }
 
   @media (prefers-reduced-motion: reduce) { button, .panel { transition: none; } #destroy.active img, #repent.active img { animation: none; } }
@@ -392,7 +398,40 @@
       </div>
 
       <div class="readout" id="readout">Loading</div>
-      <p class="hint">These are buttons on your keyboard. The keyboard is the flat thing with letters on it. <kbd>Space</kbd> pause, <kbd>V</kbd> columns or rows, <kbd>,</kbd> <kbd>.</kbd> angle, <kbd>F</kbd> line shape, <kbd>X</kbd> breaks, <kbd>N</kbd> new seed, <kbd>K</kbd> bake, <kbd>D</kbd> damnation, <kbd>P</kbd> repentance, <kbd>A</kbd> add key, <kbd>Ctrl</kbd>+<kbd>S</kbd> save, <kbd>G</kbd> GIF, <kbd>C</kbd> camera, <kbd>M</kbd> key, <kbd>R</kbd> order, <kbd>W</kbd> each span, hold <kbd>O</kbd> original, <kbd>B</kbd> brush, <kbd>L</kbd> lasso, <kbd>E</kbd> erase, <kbd>T</kbd> linear gradient, <kbd>U</kbd> radial gradient, <kbd>H</kbd> characters, <kbd>Del</kbd> remove shape or gradient, <kbd>Esc</kbd> deselect or band tool, <kbd>[</kbd> <kbd>]</kbd> brush size, <kbd>I</kbd> invert, <kbd>Ctrl Z</kbd> undo</p>
+      <details class="keys">
+        <summary class="label">Keys</summary>
+        <p class="hint">These are buttons on your keyboard. The keyboard is the flat thing with letters on it.</p>
+        <dl>
+          <dt><kbd>Space</kbd></dt><dd>pause</dd>
+          <dt><kbd>V</kbd></dt><dd>columns or rows</dd>
+          <dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>angle</dd>
+          <dt><kbd>F</kbd></dt><dd>line shape</dd>
+          <dt><kbd>X</kbd></dt><dd>breaks</dd>
+          <dt><kbd>N</kbd></dt><dd>new seed</dd>
+          <dt><kbd>M</kbd></dt><dd>key</dd>
+          <dt><kbd>R</kbd></dt><dd>order</dd>
+          <dt><kbd>W</kbd></dt><dd>each span</dd>
+          <dt>hold <kbd>O</kbd></dt><dd>original</dd>
+          <dt><kbd>A</kbd></dt><dd>add key</dd>
+          <dt><kbd>K</kbd></dt><dd>bake</dd>
+          <dt><kbd>D</kbd></dt><dd>damnation</dd>
+          <dt><kbd>P</kbd></dt><dd>repentance</dd>
+          <dt><kbd>H</kbd></dt><dd>characters</dd>
+          <dt><kbd>B</kbd></dt><dd>brush</dd>
+          <dt><kbd>L</kbd></dt><dd>lasso</dd>
+          <dt><kbd>E</kbd></dt><dd>erase</dd>
+          <dt><kbd>T</kbd></dt><dd>linear gradient</dd>
+          <dt><kbd>U</kbd></dt><dd>radial gradient</dd>
+          <dt><kbd>I</kbd></dt><dd>invert</dd>
+          <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>brush size</dd>
+          <dt><kbd>Del</kbd></dt><dd>remove shape or gradient</dd>
+          <dt><kbd>Esc</kbd></dt><dd>deselect or band tool</dd>
+          <dt><kbd>Ctrl</kbd>+<kbd>Z</kbd></dt><dd>undo</dd>
+          <dt><kbd>Ctrl</kbd>+<kbd>S</kbd></dt><dd>save PNG</dd>
+          <dt><kbd>G</kbd></dt><dd>GIF</dd>
+          <dt><kbd>C</kbd></dt><dd>camera</dd>
+        </dl>
+      </details>
     </aside>
     </div>
   </div>
