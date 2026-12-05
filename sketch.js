@@ -351,7 +351,12 @@ function loadFile(file) {
   if (!file || !file.type.startsWith('image/')) return;
   const url = URL.createObjectURL(file);
   loadNative(url, el => {
-    useImage(el);
+    try { useImage(el); }
+    catch {
+      URL.revokeObjectURL(url);
+      $('source').textContent = `Couldn't read the pixels of ${file.name}. Try saving it as a PNG or JPEG first.`;
+      return;
+    }
     URL.revokeObjectURL(url);
     $('source').textContent = file.name;
     markSample(-1);
