@@ -163,7 +163,6 @@
 
   .file-btn { display: block; text-align: center; position: relative; }
   .file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-  .hint { margin: 0; color: var(--muted); font-size: 12px; }
   .readout { font: 12px/1.6 var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; border-top: 1px solid var(--line); padding-top: 12px; }
   .readout b { color: var(--fg); font-weight: 500; }
   .keys summary { cursor: pointer; list-style-position: inside; }
@@ -297,7 +296,6 @@
           <button id="keyDelete" type="button" disabled>Delete</button>
         </div>
         <label class="slider" id="stepRow" hidden><span>Step</span><input id="step" type="range" min="5" max="80" value="20"><output id="stepOut">2.0s</output></label>
-        <p class="hint" id="keyHint"></p>
       </div>
 
       <div class="group">
@@ -336,7 +334,6 @@
           </div>
         </div>
         <label class="slider" id="brushRow" hidden><span>Size</span><input id="brush" type="range" min="4" max="160" value="40"><output id="brushOut">40</output></label>
-        <p class="hint" id="toolHint"></p>
         <div class="group" id="gradRow" hidden>
           <label class="slider"><span>Shift</span><input id="gamt" type="range" min="-200" max="200" value="80"><output id="gamtOut">+80</output></label>
           <button id="gradRemove" type="button">Remove linear gradient</button>
@@ -365,7 +362,6 @@
           <button id="bake" type="button">Bake pass</button>
           <button id="reset" type="button" disabled>Reset image</button>
         </div>
-        <p class="hint">???????????? what is it not to understand</p>
       </div>
 
       <div class="group">
@@ -381,7 +377,6 @@
         <div class="group" id="asciiRows" hidden>
           <label class="slider"><span>Cell</span><input id="cell" type="range" min="4" max="24" value="8"><output id="cellOut">8</output></label>
           <label class="slider"><span>Strokes</span><input id="strokes" type="range" min="0" max="100" value="50"><output id="strokesOut">50</output></label>
-          <p class="hint">Character drawing borrowed from <a href="https://github.com/a0s/ascii-reef" target="_blank" rel="noopener">ASCII Reef</a>. Flat parts get a letter by brightness, edges get a line that follows them.</p>
         </div>
       </div>
       <div class="group">
@@ -394,13 +389,11 @@
           <label class="file-btn">Upload image<input id="file" type="file" accept="image/*"></label>
           <button id="camera" type="button">Use camera</button>
         </div>
-        <p class="hint">Drag a picture anywhere on the page. If it is too big we shrink it for you, because obviously you were not going to do that yourself.</p>
       </div>
 
       <div class="readout" id="readout">Loading</div>
       <details class="keys">
         <summary class="label">Keys</summary>
-        <p class="hint">These are buttons on your keyboard. The keyboard is the flat thing with letters on it.</p>
         <dl>
           <dt><kbd>Space</kbd></dt><dd>pause</dd>
           <dt><kbd>V</kbd></dt><dd>columns or rows</dd>

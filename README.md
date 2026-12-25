@@ -27,3 +27,7 @@ The camera needs http on localhost or https.
 - `samples/list.js`: sample pictures; add a file to `samples/` and a line here
 - `samples/thumbs/`: 152px WebP thumbnails for the sample picker
 - `sample-image.js`: the first sample embedded, for opening from disk
+
+## Credits
+
+Character drawing is borrowed from [ASCII Reef](https://github.com/a0s/ascii-reef).

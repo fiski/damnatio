@@ -38,17 +38,6 @@ const AREA = {
   tint: 0x305ea4ea, edge: 0xff5ea4ea,                // color as little-endian ABGR
 };
 const UNDO_LIMIT = 30;
-const TOOL_HINTS = {
-  band: 'Click on the picture and move your mouse. Sideways is low. Up and down is high. Take your time.',
-  move: 'Grab a shape and move it. The little squares on the corners make it bigger or smaller. The Delete key makes it go away. Bye bye shape.',
-  brush: 'Paint like in kindergarten. Only the painted part gets sorted. If you paint nothing, everything gets sorted. Simple.',
-  lasso: 'Draw around something, like tracing your hand. Let go and it closes by itself. Magic! Hold Alt to cut a hole instead. Alt is a key. Look for it.',
-  rect: 'Drag to make a rectangle. A rectangle is a box shape. Pull the edges to change it. Hold Shift for a square, which is a box with equal sides. Alt cuts a hole. Delete makes it go away.',
-  ellipse: 'Drag to make an ellipse. That is a fancy word for a squished circle. Hold Shift for a real circle. Alt cuts a hole. Delete makes it go away.',
-  erase: 'This is the eraser. It erases. That is what erasers do.',
-  grad: 'Drag across the picture. Where you start, every pixel gets pushed up or down by Shift. Where you let go, nothing happens. In between it fades, like a sunset. Drag the dots to change it, or the middle to move it. Shift key keeps it straight.',
-  radial: 'Drag out from the middle, like a ripple in a puddle. Inside the circle every pixel gets pushed up or down by Shift. Outside, nothing. Fade says how soft the edge is. Drag the middle to move it, or the ring to make it bigger. Invert turns it inside out, like a sock.',
-};
 
 let W, H;
 let srcImg;
@@ -1842,10 +1831,6 @@ function renderKeys() {
   $('keyUpdate').disabled = $('keyDelete').disabled = curKey < 0;
   $('stepRow').hidden = n < 2;
   $('step').value = Math.round(state.step * 10); $('stepOut').textContent = state.step.toFixed(1) + 's';
-  $('keyHint').textContent =
-    n === 0 ? 'Add key saves a keyframe. Two or more play in a loop. If you do not know what keyframes are, figure it out.' :
-    n === 1 ? 'Great job, you made one! Now change something and make one more. One plus one is two.' :
-    'Look, it moves! Click a number to stop it. Change stuff. Then press Update. You are doing so well.';
 }
 
 // ---------- UI ----------
@@ -2105,7 +2090,6 @@ function syncUI() {
   $('rinvert').checked = state.rinvert;
   $('gradRemove').disabled = !state.grad;
   $('radRemove').disabled = !state.rgrad;
-  $('toolHint').textContent = TOOL_HINTS[state.tool];
   updateCursor();
   renderKeys();
   syncBand();
